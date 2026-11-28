@@ -108,9 +108,11 @@ agent to list the data sources): a renamed category or tool makes mcp-grafana re
 
 ## Changes made through the API
 
-- **Dashboards.** A dashboard provisioned from files is overwritten from its file when Grafana restarts or the file
-  changes, so an edit made through the API lasts only until then. Keep an edit by committing the dashboard JSON to
-  the repository the dashboards are provisioned from.
+- **Dashboards.** A dashboard provisioned from files is overwritten from its file at the provisioner's next check
+  (`updateIntervalSeconds`; seen on Grafana 13.3.1 with 30 s), even with `allowUiUpdates`, so an edit made through the
+  API to such a dashboard is gone within seconds. Change it by committing the JSON to the repository the dashboards
+  are provisioned from; to try an edit live first, save a copy under another uid in a folder that isn't provisioned.
+  A dashboard that has no file yet keeps API edits.
 - **Alerting.** Rules, contact points and notification policies created through the API live in Grafana's database.
   Once they settle, export them (Alerting → the rule or contact point → Export) into the provisioning files, so a
   rebuilt Grafana has them too.
