@@ -34,7 +34,8 @@ sandbox/
   an install. A SessionStart hook (`trust-proxy-ca.sh`) adds the sbx proxy CA to the agent's NSS database, so
   Chromium opens HTTPS pages through the proxy without `ignoreHTTPSErrors`
 - **Source control**: `gh`, `glab`
-- **IaC / config**: `terraform`, `yq`, `ansible-core`, `ansible-lint` (the last two via `uv tool install`)
+- **IaC / config**: `terraform`, `yq`, `sops` (encrypt only: no private keys in the sandbox), `ansible-core`,
+  `ansible-lint` (the last two via `uv tool install`)
 - **CI / linting**: `actionlint`, `hadolint`, `shellcheck`, `shfmt`
 - **Plan review**: [Plannotator](https://github.com/backnotprop/plannotator) — the `plannotator` binary, the
   `plannotator@plannotator` plugin and its `/plannotator-*` skills, all pinned by `PLANNOTATOR_VERSION` (see
