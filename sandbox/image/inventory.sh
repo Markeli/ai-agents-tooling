@@ -28,12 +28,15 @@ plugins_dir=${HOME}/.claude/plugins
 	printf 'yarn\t%s\n' "$(version_of yarn --version)"
 	printf 'typescript\t%s\n' "$(version_of tsc --version)"
 	printf 'typescript-language-server\t%s\n' "$(version_of typescript-language-server --version)"
+	printf 'Playwright\t%s\n' "$(version_of playwright --version)"
 	printf 'csharp-ls\t%s\n' "$(dotnet tool list --global 2>/dev/null | awk '$1 == "csharp-ls" { print $2 }')"
 	for tool in gh glab yq actionlint hadolint shellcheck shfmt terraform plannotator uv ansible ansible-lint; do
 		name=$tool
 		[ "$tool" = ansible ] && name=ansible-core
 		printf '%s\t%s\n' "$name" "$(version_of "$tool" --version)"
 	done
+	# Without --disable-version-check sops asks GitHub for the latest release
+	printf 'sops\t%s\n' "$(version_of sops --version --disable-version-check)"
 	printf 'Python\t%s\n' "$(version_of python3 --version)"
 	sdk_python=${SECURITY_WARNINGS_STATE_DIR:-}/agent-sdk-venv/bin/python
 	printf 'claude-agent-sdk\t%s\n' \

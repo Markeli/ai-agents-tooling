@@ -10,13 +10,15 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Every input is pinned; Renovate reads the "# renovate:" comments (custom managers in renovate.json).
 # .NET SDK channels are a deliberate, manual choice; dotnet-install.sh takes the latest patch of each.
-ARG DOTNET_CHANNELS="9.0 10.0"
+ARG DOTNET_CHANNELS="9.0 10.0 11.0"
 # renovate: datasource=gitlab-releases depName=gitlab-org/cli
-ARG GLAB_VERSION=1.130.0
+ARG GLAB_VERSION=1.133.0
 # renovate: datasource=node-version depName=node versioning=node
 ARG NODE_MAJOR=24
 # renovate: datasource=github-releases depName=mikefarah/yq
 ARG YQ_VERSION=4.54.3
+# renovate: datasource=github-releases depName=getsops/sops
+ARG SOPS_VERSION=3.13.3
 # renovate: datasource=github-releases depName=rhysd/actionlint
 ARG ACTIONLINT_VERSION=1.7.12
 # renovate: datasource=github-releases depName=hadolint/hadolint
@@ -24,7 +26,7 @@ ARG HADOLINT_VERSION=2.15.1
 # renovate: datasource=github-releases depName=hashicorp/terraform
 ARG TERRAFORM_VERSION=1.17.2
 # renovate: datasource=github-releases depName=backnotprop/plannotator
-ARG PLANNOTATOR_VERSION=0.28.66
+ARG PLANNOTATOR_VERSION=0.29.7
 # renovate: datasource=nuget depName=csharp-ls
 ARG CSHARP_LS_VERSION=0.28.0
 # renovate: datasource=npm depName=typescript-language-server
@@ -32,20 +34,22 @@ ARG TS_LS_VERSION=6.1.0
 # TypeScript 7 is the native compiler and ships no tsserver, which typescript-language-server needs
 # renovate: datasource=npm depName=typescript
 ARG TYPESCRIPT_VERSION=6.0.3
+# renovate: datasource=npm depName=playwright
+ARG PLAYWRIGHT_VERSION=1.65.1
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.21.0
+ARG PNPM_VERSION=12.23.0
 # renovate: datasource=npm depName=yarn packageName=@yarnpkg/cli-dist
-ARG YARN_VERSION=4.18.1
+ARG YARN_VERSION=4.19.0
 # renovate: datasource=pypi depName=ansible-core
 ARG ANSIBLE_CORE_VERSION=2.22.0
 # renovate: datasource=pypi depName=ansible-lint
-ARG ANSIBLE_LINT_VERSION=26.11.0
+ARG ANSIBLE_LINT_VERSION=26.11.1
 # renovate: datasource=pypi depName=claude-agent-sdk
-ARG CLAUDE_AGENT_SDK_VERSION=0.2.182
+ARG CLAUDE_AGENT_SDK_VERSION=0.2.189
 # renovate: datasource=git-refs depName=https://github.com/mattpocock/skills branch=main
-ARG MATTPOCOCK_SKILLS_COMMIT=5863806dd4e15c63174bee4e7515a4256792ecfa
+ARG MATTPOCOCK_SKILLS_COMMIT=bbadaa631c37af594e5a05c9cefacd9956136b18
 # renovate: datasource=git-refs depName=https://github.com/anthropics/claude-plugins-official branch=main
-ARG CLAUDE_PLUGINS_OFFICIAL_COMMIT=b5b01ac4f889fec0c4c6bb89f27ca7c8574473f6
+ARG CLAUDE_PLUGINS_OFFICIAL_COMMIT=0fbfda5a91f4adc311daca25acc99132f40f0b6e
 ARG BOT_NAME=markeli-agent
 ARG BOT_EMAIL=markelow.dev+agent@gmail.com
 
@@ -66,6 +70,23 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable \
 	&& npm install -g "typescript@${TYPESCRIPT_VERSION}" "typescript-language-server@${TS_LS_VERSION}" \
 	&& npm cache clean --force
+
+# Playwright with its headless Chromium for checking web pages: the browser lives outside any home directory so a
+# project's own playwright of the same version finds it too, and NODE_PATH lets a one-off script require('playwright')
+# without an npm install. libnss3-tools gives certutil for trust-proxy-ca.sh (see the SessionStart hook).
+# The base image points global npm installs at NPM_CONFIG_PREFIX (/usr/local/share/npm-global).
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+	NODE_PATH=${NPM_CONFIG_PREFIX}/lib/node_modules
+# --with-deps installs the browser's distro libraries, unpinned like the apt packages below
+# hadolint ignore=DL3008
+RUN export DEBIAN_FRONTEND=noninteractive \
+	&& npm install -g "playwright@${PLAYWRIGHT_VERSION}" \
+	&& playwright install --with-deps --only-shell chromium \
+	&& apt-get update \
+	&& apt-get install -y --no-install-recommends libnss3-tools \
+	&& chmod -R a+rX "${PLAYWRIGHT_BROWSERS_PATH}" \
+	&& npm cache clean --force \
+	&& rm -rf /var/lib/apt/lists/*
 
 # Versions track whatever Ubuntu 26.04 ships; pinning would break on base image bumps
 # hadolint ignore=DL3008
@@ -105,6 +126,17 @@ RUN arch=$(dpkg --print-architecture) \
 	&& curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/${asset}" -o /usr/local/bin/yq \
 	&& echo "${digest}  /usr/local/bin/yq" | sha256sum -c - \
 	&& chmod +x /usr/local/bin/yq
+
+# sops: encrypts new secrets for the age recipients of a repository's .sops.yaml; the sandbox holds no private key,
+# so it can't decrypt. Checked against the release's checksums.txt
+RUN arch=$(dpkg --print-architecture) \
+	&& asset="sops-v${SOPS_VERSION}.linux.${arch}" \
+	&& curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.checksums.txt" \
+		-o /tmp/sops.checksums.txt \
+	&& curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/${asset}" -o "/tmp/${asset}" \
+	&& grep " ${asset}\$" /tmp/sops.checksums.txt | sed "s| ${asset}\$| /tmp/${asset}|" | sha256sum -c - \
+	&& install -m 0755 "/tmp/${asset}" /usr/local/bin/sops \
+	&& rm "/tmp/${asset}" /tmp/sops.checksums.txt
 
 RUN arch=$(dpkg --print-architecture) \
 	&& asset="actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz" \
@@ -251,6 +283,7 @@ COPY rules/ /etc/claude-code/rules/
 COPY templates/ /etc/claude-code/templates/
 COPY statusline.sh /etc/claude-code/statusline.sh
 COPY inventory.sh /etc/claude-code/inventory.sh
+COPY trust-proxy-ca.sh /etc/claude-code/trust-proxy-ca.sh
 COPY watch-pr/ /etc/claude-code/watch-pr/
 
 # Image identity, set by CI (see .github/scripts/sandbox-image-plan.sh) and read by the bot and agent-sandbox.
