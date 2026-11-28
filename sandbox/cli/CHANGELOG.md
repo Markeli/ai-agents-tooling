@@ -20,6 +20,8 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 ### Changed
 
 - `mcp` is a subcommand like `help`: write a repository directory named `mcp` as `./mcp`.
+- Built with the .NET SDK 11.0.100 and System.CommandLine 3.0.0 (#46). The tool still targets `net10.0` and runs on
+  .NET 10 or newer, so a Mac with only the .NET 10 runtime keeps working.
 
 ## [0.1.2] - 2026-11-14
 

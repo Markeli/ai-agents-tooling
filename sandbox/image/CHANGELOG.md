@@ -4,7 +4,7 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 [Keep a Changelog](https://keepachangelog.com), and versions follow the image SemVer rules in
 [`sandbox/README.md`](../README.md#image-versioning): the first `## [x.y.z]` section is the image version.
 
-## [Unreleased]
+## [1.2.0] - 2026-11-28
 
 ### Added
 
@@ -39,6 +39,9 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
   (`@AGENTS.md`), so the rules no longer live in a Claude-specific file. Nothing changes for the bot.
 - Hard git rules: a 5xx error from GitHub/GitLab may be retried once after checking that the action didn't take
   effect; auth errors still stop the bot.
+- Renovate updates since 1.1.0: glab 1.130.0 → 1.133.0, Plannotator 0.28.64 → 0.29.7, pnpm 12.18.0 → 12.23.0, yarn
+  4.18.1 → 4.19.0, ansible-lint 26.11.0 → 26.11.1, claude-agent-sdk 0.2.181 → 0.2.189, newer commits of the
+  `claude-plugins-official` marketplace and the mattpocock skills.
 
 ## [1.1.0] - 2026-11-14
 
