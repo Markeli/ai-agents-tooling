@@ -35,6 +35,8 @@ plugins_dir=${HOME}/.claude/plugins
 		[ "$tool" = ansible ] && name=ansible-core
 		printf '%s\t%s\n' "$name" "$(version_of "$tool" --version)"
 	done
+	# Without --disable-version-check sops asks GitHub for the latest release
+	printf 'sops\t%s\n' "$(version_of sops --version --disable-version-check)"
 	printf 'Python\t%s\n' "$(version_of python3 --version)"
 	sdk_python=${SECURITY_WARNINGS_STATE_DIR:-}/agent-sdk-venv/bin/python
 	printf 'claude-agent-sdk\t%s\n' \

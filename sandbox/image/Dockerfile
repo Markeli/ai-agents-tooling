@@ -17,6 +17,8 @@ ARG GLAB_VERSION=1.133.0
 ARG NODE_MAJOR=24
 # renovate: datasource=github-releases depName=mikefarah/yq
 ARG YQ_VERSION=4.54.3
+# renovate: datasource=github-releases depName=getsops/sops
+ARG SOPS_VERSION=3.13.3
 # renovate: datasource=github-releases depName=rhysd/actionlint
 ARG ACTIONLINT_VERSION=1.7.12
 # renovate: datasource=github-releases depName=hadolint/hadolint
@@ -124,6 +126,17 @@ RUN arch=$(dpkg --print-architecture) \
 	&& curl -fsSL "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/${asset}" -o /usr/local/bin/yq \
 	&& echo "${digest}  /usr/local/bin/yq" | sha256sum -c - \
 	&& chmod +x /usr/local/bin/yq
+
+# sops: encrypts new secrets for the age recipients of a repository's .sops.yaml; the sandbox holds no private key,
+# so it can't decrypt. Checked against the release's checksums.txt
+RUN arch=$(dpkg --print-architecture) \
+	&& asset="sops-v${SOPS_VERSION}.linux.${arch}" \
+	&& curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.checksums.txt" \
+		-o /tmp/sops.checksums.txt \
+	&& curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/${asset}" -o "/tmp/${asset}" \
+	&& grep " ${asset}\$" /tmp/sops.checksums.txt | sed "s| ${asset}\$| /tmp/${asset}|" | sha256sum -c - \
+	&& install -m 0755 "/tmp/${asset}" /usr/local/bin/sops \
+	&& rm "/tmp/${asset}" /tmp/sops.checksums.txt
 
 RUN arch=$(dpkg --print-architecture) \
 	&& asset="actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz" \
