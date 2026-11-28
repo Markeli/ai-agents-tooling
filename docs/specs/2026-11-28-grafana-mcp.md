@@ -88,8 +88,8 @@ Functional:
 4. README of `grafana`: what the command does and what it leaves to the owner (tokens, Claude
    Desktop, Grafana settings), with no manual install of the scripts; the tool table (what is on, what is
    deliberately off: data source writes, deleting dashboards and folders, other categories) and why Editor; that a
-   dashboard edit through the API lasts until Grafana restarts or the dashboard's provisioned file changes, so keep it
-   by committing the JSON where dashboards are provisioned from; that alerting created through the API lives in
+   provisioned dashboard edited through the API is overwritten from its file at the provisioner's next check
+   (seconds), so change it by committing the JSON where dashboards are provisioned from and try edits on a copy; that alerting created through the API lives in
    Grafana's database and should be exported once it settles; revoking and rotating tokens.
 5. Bot rule (`sandbox/image/AGENTS.md`), short:
    - the owner's metrics, logs, dashboards and alerts: through `personal-grafana` (`mcp-find`/`mcp-add` if not
