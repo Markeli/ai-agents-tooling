@@ -248,7 +248,18 @@ RUN corepack prepare "pnpm@${PNPM_VERSION}" --activate \
 RUN uv tool install "ansible-core==${ANSIBLE_CORE_VERSION}" \
 	&& uv tool install "ansible-lint==${ANSIBLE_LINT_VERSION}"
 
-RUN dotnet tool install --global csharp-ls --version "${CSHARP_LS_VERSION}"
+# Since the .NET 11 SDK joined the image this step hung for hours on the GitHub runner (it was cached before, so it
+# only ran once the layers above changed; not reproducible in a sandbox). The install now runs under the .NET 10 SDK
+# (global.json in a scratch directory), as it did before, without the first-run work (dev certificate, workload
+# update check), with a time limit and detailed output, so a hang fails the build in minutes and shows where it stopped.
+# The SDK is chosen by the global.json of the current directory, hence the cd
+# hadolint ignore=DL3003
+RUN mkdir -p /tmp/csharp-ls \
+	&& printf '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}\n' > /tmp/csharp-ls/global.json \
+	&& cd /tmp/csharp-ls \
+	&& DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 \
+		timeout 600 dotnet tool install --global csharp-ls --version "${CSHARP_LS_VERSION}" --verbosity detailed \
+	&& rm -rf /tmp/csharp-ls
 
 # The plannotator repository is large enough to exceed the default 120 s clone timeout on a slow link.
 # claude-plugins-official is pinned by checking out the commit in its clone before installing: "#<ref>" goes to

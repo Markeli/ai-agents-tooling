@@ -17,6 +17,11 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 - `trust-proxy-ca.sh`, run by a SessionStart hook: adds the sbx proxy CA to the agent's NSS database, which is the
   only trust store Chromium reads on Linux, so pages open through the proxy without certificate errors.
 
+### Fixed
+
+- The image build no longer hangs at the `csharp-ls` install (it did after the .NET 11 SDK was added): the tool is
+  installed under the .NET 10 SDK with a time limit.
+
 ### Changed
 
 - Bot rules: the owner's metrics, logs, dashboards and alerts come from the `personal-grafana` MCP server (attached
