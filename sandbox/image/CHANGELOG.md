@@ -6,6 +6,15 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- Bot rules: `rules/gitlab-ci.md` with GitLab CI/CD behaviour met in real projects (trigger inputs, retried
+  trigger jobs, tags created with the job token, group variables on GitLab Free, typed `glab api` fields), and a pointer
+  in `AGENTS.md` to the agent instructions of the owner's private GitLab group, read from a local clone in
+  `~/.cache` that is refreshed when its last fetch is older than a day.
+
 ### Changed
 
 - Bot rules, git: every task runs in its own git worktree and keeps its temporary files in a directory of its own,
@@ -15,6 +24,9 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
   PR/MR; merging the default branch in for any other reason stays forbidden.
 - Bot rules, Grafana: a provisioned dashboard edited through the API is overwritten from its file within seconds, so
   changes are tried on a copy, made through a PR/MR, and checked by re-reading the dashboard after a save.
+- Renovate updates since 1.2.0: glab 1.133.0 → 1.135.0, Terraform 1.17.2 → 1.17.3, Plannotator 0.29.7 → 0.29.18,
+  Playwright 1.65.1 → 1.65.2, pnpm 12.23.0 → 12.26.0, ansible-core 2.22.0 → 2.22.1, newer commits of the
+  `claude-plugins-official` marketplace and the mattpocock skills.
 
 ## [1.2.0] - 2026-11-28
 

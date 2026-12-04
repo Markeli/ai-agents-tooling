@@ -15,6 +15,19 @@ repositories) take precedence over these general rules.
 | add a dependency, use or change a Curiosus library, pack or release | `/etc/claude-code/rules/libraries.md`      |
 | commit, open a PR/MR, answer review comments, edit CI workflows     | `/etc/claude-code/rules/source-control.md` |
 | start a feature or make a significant design decision               | `/etc/claude-code/rules/specs-and-adrs.md` |
+| write or debug GitLab CI/CD (`.gitlab-ci.yml`, triggers, variables) | `/etc/claude-code/rules/gitlab-ci.md`      |
+| work in a project of the owner's GitLab group `markeli-private`     | the harness `AGENTS.md`, below             |
+
+The harness is the repository `markeli-private/agenitc-harness`: start at its `AGENTS.md`, whose table lists the topic
+files under `docs/`. Read it from a local clone that you refresh when its last fetch is older than a day:
+
+```bash
+h=~/.cache/markeli-private/agenitc-harness
+[ -d "$h/.git" ] || git clone -q git@gitlab.com:markeli-private/agenitc-harness.git "$h"
+[ -n "$(find "$h/.git/FETCH_HEAD" -mmin -1440 2>/dev/null)" ] || git -C "$h" pull -q --ff-only
+```
+
+The clone is read-only for you: change the harness through a worktree and an MR, never by committing in it.
 
 ## Workflow for every user message
 
