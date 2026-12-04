@@ -8,6 +8,9 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ### Changed
 
+- Bot rules, git: a PR/MR that conflicts with its target branch gets the target branch merged in and the conflicts
+  resolved there (questions to the owner only for judgement calls), instead of being rebased or replaced by a new
+  PR/MR; merging the default branch in for any other reason stays forbidden.
 - Bot rules, Grafana: a provisioned dashboard edited through the API is overwritten from its file within seconds, so
   changes are tried on a copy, made through a PR/MR, and checked by re-reading the dashboard after a save.
 
