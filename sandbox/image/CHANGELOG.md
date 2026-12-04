@@ -6,6 +6,12 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Bot rules: `rules/gitlab-ci.md` with GitLab CI/CD behaviour checked in real pipelines (trigger inputs, retried
+  trigger jobs, tags created with the job token, group variables on GitLab Free, typed `glab api` fields), and a pointer
+  in `AGENTS.md` to the agent instructions of the owner's private GitLab group.
+
 ### Changed
 
 - Bot rules, Grafana: a provisioned dashboard edited through the API is overwritten from its file within seconds, so

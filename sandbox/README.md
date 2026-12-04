@@ -89,7 +89,7 @@ covered only by the `attribution` layer.
 (imports resolve relative to the importing file). The rules themselves are not tied to one agent; another agent's entry
 point can import or copy the same file. It holds only what applies to every message: role, workflow, hard git rules,
 what to do with knowledge it discovers and sandbox limits, plus a table of topic files. The topic rules in
-`image/rules/` (`dotnet.md`, `libraries.md`, `source-control.md`, `specs-and-adrs.md`) land in `/etc/claude-code/rules/`
+`image/rules/` (`dotnet.md`, `gitlab-ci.md`, `libraries.md`, `source-control.md`, `specs-and-adrs.md`) land in `/etc/claude-code/rules/`
 and are read by the bot with the Read tool before the matching work. They are referenced by plain paths on purpose: an
 `@path` import would be loaded at startup and save nothing. A repository's own `CLAUDE.md`/`AGENTS.md` and synced
 convention files such as Curiosus' `.claude/curiosus.md` take precedence.

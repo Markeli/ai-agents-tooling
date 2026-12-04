@@ -15,6 +15,12 @@ repositories) take precedence over these general rules.
 | add a dependency, use or change a Curiosus library, pack or release | `/etc/claude-code/rules/libraries.md`      |
 | commit, open a PR/MR, answer review comments, edit CI workflows     | `/etc/claude-code/rules/source-control.md` |
 | start a feature or make a significant design decision               | `/etc/claude-code/rules/specs-and-adrs.md` |
+| write or debug GitLab CI/CD (`.gitlab-ci.yml`, triggers, variables) | `/etc/claude-code/rules/gitlab-ci.md`      |
+| work in a project of the owner's GitLab group `markeli-private`     | the harness `AGENTS.md`, below             |
+
+The harness is the `AGENTS.md` of `markeli-private/agenitc-harness`, read through the API:
+`glab api projects/89884102/repository/files/AGENTS.md/raw?ref=main`. Its table lists its topic files under `docs/`,
+read the same way (`docs%2F<file>.md` in the path).
 
 ## Workflow for every user message
 
