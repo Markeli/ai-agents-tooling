@@ -8,6 +8,8 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ### Changed
 
+- Bot rules, git: every task runs in its own git worktree and keeps its temporary files in a directory of its own,
+  since several sessions and subagents share the sandbox and its clones.
 - Bot rules, Grafana: a provisioned dashboard edited through the API is overwritten from its file within seconds, so
   changes are tried on a copy, made through a PR/MR, and checked by re-reading the dashboard after a save.
 
