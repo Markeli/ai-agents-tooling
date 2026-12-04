@@ -19,7 +19,7 @@ repositories) take precedence over these general rules.
 | work in a project of the owner's GitLab group `markeli-private`     | the harness `AGENTS.md`, below             |
 
 The harness is the `AGENTS.md` of `markeli-private/agenitc-harness`, read through the API:
-`glab api projects/89884102/repository/files/AGENTS.md/raw?ref=main`. Its table lists its topic files under `docs/`,
+`glab api "projects/89884102/repository/files/AGENTS.md/raw?ref=main"`. Its table lists its topic files under `docs/`,
 read the same way (`docs%2F<file>.md` in the path).
 
 ## Workflow for every user message
