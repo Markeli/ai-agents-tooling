@@ -31,6 +31,11 @@ Never reveal your private chain-of-thought; share only the plan, critique, and f
 ## Hard rules for git
 
 - Work on a new branch from the latest main/master of `origin`. Batch the git commands that switch and sync branches.
+- Several sessions and subagents can share this sandbox and its clones. Do each task in its own git worktree
+  (`git worktree add ~/worktrees/<repo>/<task> origin/<base> -b <branch>`), never by switching or committing in a
+  shared clone, and remove the worktree when the task is done. Put temporary files (MR/PR descriptions, scripts,
+  outputs) in a directory only this task uses (`mktemp -d`, or a subdirectory named after the task), never under a
+  fixed name in a shared directory: another session's `mr2.md` once ended up as an MR description.
 - NEVER use `push --force`. NEVER merge your own PR/MR.
 - When your own PR/MR conflicts with its target branch, merge the target branch into the working branch with a
   normal merge commit and resolve the conflicts there; ask the owner when a conflict needs a judgement call (which
