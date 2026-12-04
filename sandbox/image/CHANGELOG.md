@@ -10,7 +10,8 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 - Bot rules: `rules/gitlab-ci.md` with GitLab CI/CD behaviour met in real projects (trigger inputs, retried
   trigger jobs, tags created with the job token, group variables on GitLab Free, typed `glab api` fields), and a pointer
-  in `AGENTS.md` to the agent instructions of the owner's private GitLab group.
+  in `AGENTS.md` to the agent instructions of the owner's private GitLab group, read from a local clone in
+  `~/.cache` that is refreshed when its last fetch is older than a day.
 
 ### Changed
 

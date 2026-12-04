@@ -18,9 +18,16 @@ repositories) take precedence over these general rules.
 | write or debug GitLab CI/CD (`.gitlab-ci.yml`, triggers, variables) | `/etc/claude-code/rules/gitlab-ci.md`      |
 | work in a project of the owner's GitLab group `markeli-private`     | the harness `AGENTS.md`, below             |
 
-The harness is the `AGENTS.md` of `markeli-private/agenitc-harness`, read through the API:
-`glab api "projects/89884102/repository/files/AGENTS.md/raw?ref=main"`. Its table lists its topic files under `docs/`,
-read the same way (`docs%2F<file>.md` in the path).
+The harness is the repository `markeli-private/agenitc-harness`: start at its `AGENTS.md`, whose table lists the topic
+files under `docs/`. Read it from a local clone that you refresh when its last fetch is older than a day:
+
+```bash
+h=~/.cache/markeli-private/agenitc-harness
+[ -d "$h/.git" ] || git clone -q git@gitlab.com:markeli-private/agenitc-harness.git "$h"
+[ -n "$(find "$h/.git/FETCH_HEAD" -mmin -1440 2>/dev/null)" ] || git -C "$h" pull -q --ff-only
+```
+
+The clone is read-only for you: change the harness through a worktree and an MR, never by committing in it.
 
 ## Workflow for every user message
 
