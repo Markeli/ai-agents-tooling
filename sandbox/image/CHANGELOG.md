@@ -6,6 +6,11 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- Bot rules, .NET: no repository classes over EF Core; the context (`CuriosusDataContext<T>`) is created from its
+  factory where it is needed and queried directly, shared write logic is an extension method of the context.
+
 ## [1.3.0] - 2026-12-04
 
 ### Added
