@@ -6,6 +6,12 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- Bot rules, git: watching a PR/MR also covers its pipeline's outcome and merge conflicts with the target branch,
+  checked by hand after every push and event until `watch-pr` reports them (spec
+  `docs/specs/2026-12-13-watch-pr-pipeline-and-conflicts.md`).
+
 ## [1.3.0] - 2026-12-04
 
 ### Added
