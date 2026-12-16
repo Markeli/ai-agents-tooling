@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch one GitLab project and delegate review to a read-only Codex session."""
+"""Watch one GitLab project and delegate review to a read-only Claude session."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
@@ -15,6 +15,7 @@ import time
 from urllib.parse import quote, urlsplit
 
 POLL_INTERVAL_SECONDS = 30
+REVIEW_EFFORT = "medium"
 MARKER = "continuous-code-review"
 WATCH_PR_MARKER = "<!-- watch-pr session=continuous-code-review -->"
 SHA = re.compile(r"[0-9a-f]{40,64}")
@@ -109,19 +110,15 @@ def review_snapshot(remote, mr, refs, discussions, model):
             "pipeline": {key: (mr.get("head_pipeline") or {}).get(key)
                          for key in ("sha", "status", "web_url")},
         })
-        schema = root / "review-schema.json"
-        answer = root / "review.json"
-        save_json(schema, SCHEMA)
-        model_args = ["--model", model] if model else []
-        run(
-            "codex", "-a", "never", "exec", "--sandbox", "read-only",
-            "--ignore-user-config", "--skip-git-repo-check", "--ephemeral",
-            "--output-schema", str(schema), "--output-last-message", str(answer),
-            *model_args, PROMPT, cwd=context, timeout=900,
-        )
-        if not answer.is_file():
-            raise RuntimeError("Codex не вернул структурированное ревью")
-        review = json.loads(answer.read_text())
+        result = json.loads(run(
+            "claude", "-p", "--model", model, "--effort", REVIEW_EFFORT,
+            "--safe-mode", "--strict-mcp-config", "--tools", "Read,Glob,Grep",
+            "--permission-mode", "plan", "--no-session-persistence", "--output-format", "json",
+            "--json-schema", json.dumps(SCHEMA), PROMPT, cwd=context, timeout=900,
+        ))
+        if result.get("is_error") or not isinstance(result.get("structured_output"), dict):
+            raise RuntimeError("Claude не вернул структурированное ревью")
+        review = result["structured_output"]
         for finding in review["findings"]:
             path = finding["path"]
             if Path(path).is_absolute() or ".." in Path(path).parts:
@@ -221,12 +218,19 @@ class Watcher:
             return
         revision = f"{refs['head_sha']}-{refs['base_sha']}-{refs['start_sha']}"
         folder = self.directory / str(iid)
-        suffix = "codex.published" if self.args.publish else "codex.local"
-        report = folder / f"{revision}.{suffix}.json"
-        if report.exists():
+        mode = "published" if self.args.publish else "local"
+        # Resume older plans with their original marker namespace. Reports already
+        # completed by a previous reviewer count, so switching models costs no rerun.
+        backends = ("claude", "codex", "")
+        stems = {name: f"{revision}.{name + '.' if name else ''}{mode}" for name in backends}
+        if any((folder / f"{stem}.json").exists() for stem in stems.values()):
             return
         folder.mkdir(exist_ok=True)
-        plan = folder / f"{revision}.{suffix}.pending.json"
+        backend = next((name for name, stem in stems.items()
+                        if (folder / f"{stem}.pending.json").exists()), "claude")
+        report = folder / f"{stems[backend]}.json"
+        plan = folder / f"{stems[backend]}.pending.json"
+        marker_revision = f"{backend}-{revision}" if backend else revision
         if plan.exists():
             review = json.loads(plan.read_text())
         else:
@@ -249,7 +253,7 @@ class Watcher:
             fields = roles.values() if self.args.role == "both" else [roles[self.args.role]]
             still_assigned = any(user["username"] == self.user
                                  for field in fields for user in current.get(field, []))
-            self.publish(endpoint, current, refs, f"codex-{revision}", review, tracked, still_assigned)
+            self.publish(endpoint, current, refs, marker_revision, review, tracked, still_assigned)
         plan.replace(report)
         print(f"!{iid} {report}", flush=True)
 
@@ -310,7 +314,7 @@ class Watcher:
                 raise RuntimeError("Мониторинг проекта уже работает") from None
             self.stopping.unlink(missing_ok=True)
             print(f"PID {os.getpid()}. {self.project['path_with_namespace']}, @{self.user}, {self.args.role}. "
-                  f"Опрос каждые {POLL_INTERVAL_SECONDS} с.", flush=True)
+                  f"Опрос каждые {POLL_INTERVAL_SECONDS} с. Claude {self.args.model}, effort {REVIEW_EFFORT}.", flush=True)
             pending, future, retry_at = {}, None, {}
             next_poll = 0
             while not self.stopping.exists():
@@ -343,7 +347,7 @@ def main():
     parser.add_argument("action", choices=["start", "run", "list", "status", "stop"])
     parser.add_argument("--user", help="GitLab username (default: glab identity)")
     parser.add_argument("--role", choices=["reviewer", "assignee", "both"], default="both")
-    parser.add_argument("--model", help="Codex model (defaults to the Codex CLI model)")
+    parser.add_argument("--model", default="opus", help="Claude model (default: opus)")
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
