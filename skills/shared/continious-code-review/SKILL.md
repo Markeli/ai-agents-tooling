@@ -1,0 +1,20 @@
+---
+name: continious-code-review
+description: Start, inspect, or stop a local GitLab merge request reviewer that polls every minute, uses a separate Claude model to compare code with specs and ADRs, and rechecks its review threads after fixes.
+---
+
+# Continuous code review
+
+Run the script from the GitLab checkout. A request to start this skill starts the background watcher.
+
+```bash
+python3 <skill-directory>/scripts/watch.py start --role both --publish
+```
+
+Expand the installed skill directory in the command. Use the requested GitLab username and role if supplied. Omit `--user` to use the current glab identity. `both` watches Reviewers and Assignees. Claude Code runs independently with `sonnet` by default. Pass `--model` to change it.
+
+`start` prints the log and output directory. Review one commit at a time while the watcher polls. Existing open non-draft assignments are picked up on startup. A new commit or merge base triggers another review. The watcher runs locally until stopped. It requires Python 3.12+, Git with SSH access to the project, glab, and an authenticated Claude Code CLI.
+
+Use `list` to check GitLab without running the model. Use `status` or `stop` from the same repo to inspect or stop the watcher. `stop` lets the current run finish evaluating but prevents further publication once the stop is observed.
+
+With `--publish` the script posts confirmed findings, replies to its own threads, and resolves a thread only when its fix is confirmed. It never approves or merges an MR. It continues tracking its open threads if the assignment is removed. Existing human threads are read as context. Omit `--publish` for local reports only. Run `claude auth status` and `glab auth status` if authentication fails.
