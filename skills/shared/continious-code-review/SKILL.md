@@ -1,6 +1,6 @@
 ---
 name: continious-code-review
-description: Start, inspect, or stop a local GitLab merge request reviewer that polls every minute, uses a separate Codex session to compare code with specs and ADRs, and rechecks its review threads after fixes.
+description: Start, inspect, or stop a local GitLab merge request reviewer that polls every 30 seconds, uses a separate Codex session to compare code with specs and ADRs, and rechecks its review threads after fixes.
 ---
 
 # Continuous code review

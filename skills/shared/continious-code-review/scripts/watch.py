@@ -14,6 +14,7 @@ import tempfile
 import time
 from urllib.parse import quote, urlsplit
 
+POLL_INTERVAL_SECONDS = 30
 MARKER = "continuous-code-review"
 WATCH_PR_MARKER = "<!-- watch-pr session=continuous-code-review -->"
 SHA = re.compile(r"[0-9a-f]{40,64}")
@@ -308,13 +309,14 @@ class Watcher:
             except BlockingIOError:
                 raise RuntimeError("Мониторинг проекта уже работает") from None
             self.stopping.unlink(missing_ok=True)
-            print(f"PID {os.getpid()}. {self.project['path_with_namespace']}, @{self.user}, {self.args.role}.", flush=True)
+            print(f"PID {os.getpid()}. {self.project['path_with_namespace']}, @{self.user}, {self.args.role}. "
+                  f"Опрос каждые {POLL_INTERVAL_SECONDS} с.", flush=True)
             pending, future, retry_at = {}, None, {}
             next_poll = 0
             while not self.stopping.exists():
                 now = time.monotonic()
                 if now >= next_poll:
-                    next_poll = now + 60
+                    next_poll = now + POLL_INTERVAL_SECONDS
                     try:
                         assigned = self.candidates()
                         tracked = {int(p.parent.name) for p in self.directory.glob("[0-9]*/tracking")}
