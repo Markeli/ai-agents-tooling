@@ -20,17 +20,19 @@ public sealed class LauncherCommandTests
 	[Fact]
 	public async Task Parses_every_flag_and_passes_everything_after_the_separator_through()
 	{
-		(await InvokeAsync("--no-attach", "--recreate", "--yes", "--force-pull", "--name", "blog-1", "~/repo", "--", "-c", "--", "--name", "x"))
+		(await InvokeAsync("--no-attach", "--recreate", "--yes", "--force-pull", "--direct", "--direct-repo", "--name", "blog-1", "~/repo", "--", "-c", "--", "--name", "x"))
 			.Should().Be(0);
 
 		_options.Should().BeEquivalentTo(new LauncherOptions
 		{
-			RepoPath = "~/repo",
+			Path = "~/repo",
 			Name = "blog-1",
 			NoAttach = true,
 			Recreate = true,
 			Yes = true,
 			ForcePull = true,
+			Direct = true,
+			DirectRepo = true,
 			AgentArguments = ["-c", "--", "--name", "x"],
 		});
 	}
@@ -48,7 +50,7 @@ public sealed class LauncherCommandTests
 	{
 		(await InvokeAsync("@repo")).Should().Be(0);
 
-		_options!.RepoPath.Should().Be("@repo");
+		_options!.Path.Should().Be("@repo");
 	}
 
 	[Theory]
@@ -58,7 +60,7 @@ public sealed class LauncherCommandTests
 	{
 		(await InvokeAsync("--recreate", "--yes", repo)).Should().Be(0);
 
-		_options.Should().BeEquivalentTo(new LauncherOptions { RepoPath = repo, Recreate = true, Yes = true });
+		_options.Should().BeEquivalentTo(new LauncherOptions { Path = repo, Recreate = true, Yes = true });
 	}
 
 	[Fact]
@@ -71,7 +73,7 @@ public sealed class LauncherCommandTests
 		(await InvokeAsync("help")).Should().Be(0);
 
 		// No heading such as "Usage:" here: System.CommandLine translates those to the machine's language
-		_output.ToString().Should().Be(optionHelp).And.Contain("REPO_PATH").And.Contain("--recreate").And.Contain("help");
+		_output.ToString().Should().Be(optionHelp).And.Contain("PATH").And.Contain("--recreate").And.Contain("--direct").And.Contain("--direct-repo").And.Contain("help");
 		_options.Should().BeNull();
 	}
 
@@ -80,7 +82,7 @@ public sealed class LauncherCommandTests
 	{
 		(await InvokeAsync("./help")).Should().Be(0);
 
-		_options!.RepoPath.Should().Be("./help");
+		_options!.Path.Should().Be("./help");
 	}
 
 	[Fact]
@@ -88,7 +90,7 @@ public sealed class LauncherCommandTests
 	{
 		(await InvokeAsync("--name", "")).Should().Be(1);
 
-		_error.ToString().Should().Be("agent-sandbox: --name must not be empty; omit --name to use the repo-derived name\n");
+		_error.ToString().Should().Be("agent-sandbox: --name must not be empty; omit --name to use the name derived from PATH\n");
 		_options.Should().BeNull();
 	}
 
@@ -214,7 +216,7 @@ public sealed class LauncherCommandTests
 	{
 		(await InvokeAsync("./mcp")).Should().Be(0);
 
-		_options!.RepoPath.Should().Be("./mcp");
+		_options!.Path.Should().Be("./mcp");
 		_setup.Should().BeNull();
 	}
 

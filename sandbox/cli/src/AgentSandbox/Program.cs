@@ -19,7 +19,7 @@ static async Task<int> RunAsync(LauncherOptions options, CancellationToken cance
 				EmbeddedKits.Default, EmbeddedKits.DefaultDataDirectory(GetEnvironmentVariable, home), EmbeddedKits.ToolVersion, ct));
 
 	var runner = new ProcessRunner();
-	var launcher = new Launcher(runner, new MacKeychainSecretStore(runner), new MacBotSshAgent(runner), Console.Out);
+	var launcher = new Launcher(runner, new MacKeychainSecretStore(runner), new MacBotSshAgent(runner), Console.Out, Console.Error);
 	return await launcher.RunAsync(options, settings, cancellationToken);
 }
 

@@ -3,9 +3,16 @@ namespace AgentSandbox;
 /// <summary>What the command line asks for.</summary>
 internal sealed record LauncherOptions
 {
-	public string RepoPath { get; init; } = ".";
+	/// <summary>The repository, a directory inside it, or with <see cref="Direct"/> any directory to mount.</summary>
+	public string Path { get; init; } = ".";
 
-	/// <summary>The sandbox name; <see langword="null"/> derives it from the repository directory.</summary>
+	/// <summary>Mount <see cref="Path"/> directly (<c>sbx create</c> without <c>--clone</c>); refused inside a git repository.</summary>
+	public bool Direct { get; init; }
+
+	/// <summary>Mount <see cref="Path"/> directly even inside a git repository, whose <c>.git</c> the sandbox can then write.</summary>
+	public bool DirectRepo { get; init; }
+
+	/// <summary>The sandbox name; <see langword="null"/> derives it from the repository or directory.</summary>
 	public string? Name { get; init; }
 
 	public bool NoAttach { get; init; }
