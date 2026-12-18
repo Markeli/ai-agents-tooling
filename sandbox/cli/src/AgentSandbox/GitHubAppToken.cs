@@ -48,7 +48,17 @@ internal sealed class GitHubAppToken(ISecretStore secrets, HttpMessageHandler ha
 		request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
 		request.Headers.UserAgent.Add(new ProductInfoHeaderValue("agent-sandbox", EmbeddedKits.ToolVersion));
 
-		using var response = await client.SendAsync(request, cancellationToken);
+		HttpResponseMessage response;
+		try
+		{
+			response = await client.SendAsync(request, cancellationToken);
+		}
+		catch (Exception e) when (e is HttpRequestException || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+		{
+			throw new LauncherException($"cannot reach GitHub for an installation token: {e.Message}");
+		}
+
+		using var _ = response;
 		var body = await response.Content.ReadAsStringAsync(cancellationToken);
 		if (!response.IsSuccessStatusCode)
 		{

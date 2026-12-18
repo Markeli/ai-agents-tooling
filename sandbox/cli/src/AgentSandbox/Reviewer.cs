@@ -62,7 +62,10 @@ internal sealed class Reviewer(
 	public const string SandboxDirectory = "/home/agent/reviewer";
 
 	public const int IntervalSeconds = 30;
+
+	private const string Appendix = "see the Appendix of docs/specs/2026-12-18-reviewer-bot.md";
 	public const int FailuresBeforeNotice = 3;
+	public const int BootstrapAttempts = 3;
 
 	// The image ships the reviewer's deny rules; Claude Code merges managed-settings.d after managed-settings.json
 	private const string RoleSettings = "/etc/claude-code/roles/reviewer.json";
@@ -78,11 +81,13 @@ internal sealed class Reviewer(
 		if (!options.NoWorkspace)
 		{
 			// Only the default is created: a directory the owner names must exist, and not end up inside a repository
-			workspace = Path.GetFullPath(options.Workspace ?? settings.DefaultWorkspace);
 			if (options.Workspace is null)
 			{
-				Directory.CreateDirectory(workspace);
+				Directory.CreateDirectory(settings.DefaultWorkspace);
 			}
+
+			// The path sbx mounts, symlinks resolved as the launcher resolves them: the job must cd into the same one
+			workspace = await launcher.ResolveDirectoryAsync(options.Workspace ?? settings.DefaultWorkspace, cancellationToken);
 		}
 
 		SecretBinding[] reviewerSecrets =
@@ -92,8 +97,9 @@ internal sealed class Reviewer(
 				GitHubKeyItem,
 				$"{Quote(settings.ToolPath)} github-app-token --app-id {appId} --installation-id {installationId} "
 				+ $"--key-item {GitHubKeyItem}",
-				"50m"),
-			new("gitlab", GitLabItem),
+				"50m",
+				Appendix),
+			new("gitlab", GitLabItem, Hint: Appendix),
 		];
 
 		var created = await launcher.RunAsync(
@@ -131,7 +137,10 @@ internal sealed class Reviewer(
 			new ProcessSpec("launchctl", ["bootout", $"{await GuiDomainAsync(cancellationToken)}/{Label}"]), cancellationToken);
 
 		// Without the file the job doesn't come back at the next login
-		File.Delete(settings.PlistFile);
+		if (File.Exists(settings.PlistFile))
+		{
+			File.Delete(settings.PlistFile);
+		}
 		await output.WriteLineAsync(unloaded.Succeeded
 			? $"agent-sandbox: the reviewer job is stopped; the sandbox {Name} is kept"
 			: $"agent-sandbox: the reviewer job wasn't loaded; the sandbox {Name} is kept");
@@ -195,7 +204,7 @@ internal sealed class Reviewer(
 	{
 		var value = settings.GetEnvironmentVariable(variable)
 			?? throw new LauncherException(
-				$"{variable} is not set: see the Appendix of docs/specs/2026-12-18-reviewer-bot.md for the GitHub App");
+				$"{variable} is not set: {Appendix} for the GitHub App");
 		return value.All(char.IsAsciiDigit)
 			? value
 			: throw new LauncherException($"{variable} must be a number, got '{value}'");
@@ -227,7 +236,15 @@ internal sealed class Reviewer(
 
 		// A job loaded before keeps its old arguments until it is unloaded; not loaded is fine
 		await runner.RunAsync(new ProcessSpec("launchctl", ["bootout", $"{domain}/{Label}"]), cancellationToken);
+
+		// Right after a bootout launchd may still be tearing the old job down ("Bootstrap failed: 5: Input/output error")
 		var loaded = await runner.RunAsync(new ProcessSpec("launchctl", ["bootstrap", domain, settings.PlistFile]), cancellationToken);
+		for (var attempt = 1; !loaded.Succeeded && attempt < BootstrapAttempts; attempt++)
+		{
+			await Task.Delay(TimeSpan.FromSeconds(1), time, cancellationToken);
+			loaded = await runner.RunAsync(new ProcessSpec("launchctl", ["bootstrap", domain, settings.PlistFile]), cancellationToken);
+		}
+
 		if (!loaded.Succeeded)
 		{
 			throw new LauncherException(

@@ -61,7 +61,18 @@ internal sealed partial class Launcher(
 			var kit = await settings.ResolveKit(cancellationToken);
 
 			// Sandbox-scoped secrets can exist before the sandbox; the kit's first-run approval then finds them
-			foreach (var secret in settings.Secrets ?? BotSecrets)
+			// Every item before binding any: a missing one must not leave the others bound to a sandbox that never appears
+			var bindings = settings.Secrets ?? BotSecrets;
+			foreach (var secret in bindings)
+			{
+				if (!await secrets.ContainsAsync(secret.KeychainItem, cancellationToken))
+				{
+					throw new LauncherException(
+						$"keychain item {secret.KeychainItem} not found{(secret.Hint is { } hint ? $": {hint}" : string.Empty)}");
+				}
+			}
+
+			foreach (var secret in bindings)
 			{
 				await BindSecretAsync(name, secret, cancellationToken);
 			}
@@ -156,7 +167,7 @@ internal sealed partial class Launcher(
 	}
 
 	// Symlinks resolved, as git rev-parse resolves them in clone mode: /tmp/x and /private/tmp/x on macOS are one sandbox
-	private async Task<string> ResolveDirectoryAsync(string path, CancellationToken cancellationToken)
+	internal async Task<string> ResolveDirectoryAsync(string path, CancellationToken cancellationToken)
 	{
 		var result = await runner.RunAsync(new ProcessSpec("sh", ["-c", "cd -- \"$1\" && pwd -P", "sh", path]), cancellationToken);
 		if (!result.Succeeded)
@@ -200,11 +211,6 @@ internal sealed partial class Launcher(
 
 	private async Task BindSecretAsync(string name, SecretBinding secret, CancellationToken cancellationToken)
 	{
-		if (!await secrets.ContainsAsync(secret.KeychainItem, cancellationToken))
-		{
-			throw new LauncherException($"keychain item {secret.KeychainItem} not found");
-		}
-
 		string[] arguments = ["secret", "set", secret.Service, "--sandbox", name, "--command",
 			secret.Command ?? secrets.LookupCommand(secret.KeychainItem),
 			.. secret.Refresh is { } refresh ? ["--refresh", refresh] : Array.Empty<string>()];
@@ -235,7 +241,7 @@ internal sealed partial class Launcher(
 		{
 			await CheckPushedAsync(existing.Path, name, cancellationToken);
 		}
-		else
+		else if (!existing.IsNone)
 		{
 			await CheckNotACloneAsync(existing.Path, name, cancellationToken);
 		}

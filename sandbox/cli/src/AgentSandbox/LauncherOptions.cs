@@ -51,4 +51,6 @@ internal sealed record LauncherSettings(
 /// <param name="KeychainItem">The Keychain item that must exist; read by <paramref name="Command"/>.</param>
 /// <param name="Command">The command sbx runs; <see langword="null"/> means a plain Keychain lookup of the item.</param>
 /// <param name="Refresh">How long sbx keeps the value (<c>sbx secret set --refresh</c>); <see langword="null"/>: sbx's default.</param>
-internal sealed record SecretBinding(string Service, string KeychainItem, string? Command = null, string? Refresh = null);
+/// <param name="Hint">Where to read how to create the item, shown when it is missing.</param>
+internal sealed record SecretBinding(
+	string Service, string KeychainItem, string? Command = null, string? Refresh = null, string? Hint = null);

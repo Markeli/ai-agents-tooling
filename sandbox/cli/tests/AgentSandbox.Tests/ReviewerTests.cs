@@ -221,6 +221,100 @@ public sealed class ReviewerTests : IDisposable
 		_host.Output.ToString().Should().Contain("  a?]0;title?b?c\td\n").And.NotContain("\u001b");
 	}
 
+	[Fact]
+	public async Task Start_uses_the_workspace_with_its_symlinks_resolved_everywhere()
+	{
+		var resolved = "/private" + Workspace;
+		_host.Runner
+			.On($"sh -c cd -- \"$1\" && pwd -P sh {Workspace}", 0, $"{resolved}\n")
+			.On(Create(resolved), Created)
+			.On($"sbx exec markeli-reviewer sh -c {Prepare} sh {resolved}", 0);
+
+		(await StartAsync(new ReviewerStartOptions())).Should().Be(0);
+
+		_host.Runner.CommandLines.Should().Contain(Create(resolved)).And.Contain($"sbx exec markeli-reviewer sh -c {Prepare} sh {resolved}");
+		(await File.ReadAllTextAsync(Settings.PlistFile, TestContext.Current.CancellationToken))
+			.Should().Contain($"<string>{resolved}</string>").And.NotContain($"<string>{Workspace}</string>");
+	}
+
+	[Fact]
+	public async Task Start_escapes_the_paths_in_the_job()
+	{
+		_host.Runner
+			.On("sh -c cd -- \"$1\" && pwd -P sh /r&d", 0, "/r&d\n")
+			.On(Create("/r&d"), Created)
+			.On($"sbx exec markeli-reviewer sh -c {Prepare} sh /r&d", 0);
+
+		(await StartAsync(new ReviewerStartOptions { Workspace = "/r&d" })).Should().Be(0);
+
+		(await File.ReadAllTextAsync(Settings.PlistFile, TestContext.Current.CancellationToken))
+			.Should().Contain("<string>/r&amp;d</string>").And.NotContain("/r&d<");
+	}
+
+	[Theory]
+	[InlineData(Reviewer.GitHubKeyItem)]
+	[InlineData(Reviewer.GitLabItem)]
+	public async Task Start_stops_before_binding_any_secret_when_a_keychain_item_is_missing(string item)
+	{
+		_host.Secrets.Items.Remove(item);
+
+		var act = () => StartAsync(new ReviewerStartOptions());
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			$"keychain item {item} not found: see the Appendix of docs/specs/2026-12-18-reviewer-bot.md");
+		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx secret") || c.StartsWith("sbx create"));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Start_refuses_to_switch_modes_without_recreate(bool hasWorkspace)
+	{
+		_host.Exists = true;
+		_host.Inspect = hasWorkspace
+			? LauncherFixture.DirectInspect(Workspace)
+			: """{"name": "markeli-reviewer", "workspace": "", "host_mounts": []}""";
+
+		var act = () => StartAsync(new ReviewerStartOptions { NoWorkspace = hasWorkspace });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().EndWith(
+			"use --recreate to replace it, or --name to keep both");
+		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("launchctl") || c.StartsWith("sbx rm"));
+	}
+
+	[Fact]
+	public async Task Start_retries_loading_the_job_while_launchd_still_unloads_the_old_one()
+	{
+		var attempts = 0;
+		_host.Runner.On($"launchctl bootstrap gui/501 {Settings.PlistFile}", _ =>
+			new ProcessResult(++attempts < 2 ? 5 : 0, StdErr: "Bootstrap failed: 5: Input/output error"));
+
+		(await StartAsync(new ReviewerStartOptions())).Should().Be(0);
+
+		attempts.Should().Be(2);
+	}
+
+	[Fact]
+	public async Task Start_stops_when_the_job_cannot_be_loaded()
+	{
+		_host.Runner.On(
+			$"launchctl bootstrap gui/501 {Settings.PlistFile}", new ProcessResult(5, StdErr: "Bootstrap failed: 5: Input/output error"));
+
+		var act = () => StartAsync(new ReviewerStartOptions());
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			$"cannot load {Settings.PlistFile} (launchctl bootstrap, exit 5): Bootstrap failed: 5: Input/output error");
+		_host.Runner.CommandLines.Count(c => c.StartsWith("launchctl bootstrap")).Should().Be(Reviewer.BootstrapAttempts);
+	}
+
+	[Fact]
+	public async Task Stop_says_so_when_the_job_was_not_loaded()
+	{
+		(await NewReviewer().StopAsync(Settings, TestContext.Current.CancellationToken)).Should().Be(0);
+
+		_host.Output.ToString().Should().Be("agent-sandbox: the reviewer job wasn't loaded; the sandbox markeli-reviewer is kept\n");
+	}
+
 	public void Dispose() => Directory.Delete(_root, recursive: true);
 
 	private static string Create(string? workspace) =>

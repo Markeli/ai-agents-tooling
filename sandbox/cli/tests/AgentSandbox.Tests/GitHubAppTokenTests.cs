@@ -79,6 +79,17 @@ public sealed class GitHubAppTokenTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Reports_an_unreachable_github_as_a_message()
+	{
+		_handler.Throw(new HttpRequestException("Name or service not known (api.github.com:443)"));
+
+		var act = () => RunAsync();
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"cannot reach GitHub for an installation token: Name or service not known (api.github.com:443)");
+	}
+
+	[Fact]
 	public async Task Stops_when_the_key_item_is_missing()
 	{
 		var act = () => RunAsync(keyItem: "agent/none");
@@ -141,10 +152,19 @@ public sealed class GitHubAppTokenTests : IDisposable
 
 		public List<(HttpMethod Method, string Uri, Dictionary<string, string> Headers, string Body)> Requests { get; } = [];
 
+		private Exception? _failure;
+
 		public void Respond(HttpStatusCode status, string body) => _response = (status, body);
+
+		public void Throw(Exception failure) => _failure = failure;
 
 		protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
 		{
+			if (_failure is not null)
+			{
+				throw _failure;
+			}
+
 			var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(' ', h.Value));
 			Requests.Add((
 				request.Method,
