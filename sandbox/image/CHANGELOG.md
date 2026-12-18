@@ -8,6 +8,8 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ### Changed
 
+- Bot rules, .NET: no repository classes over EF Core; the context (`CuriosusDataContext<T>`) is created from its
+  factory where it is needed and queried directly, shared write logic is an extension method of the context.
 - Bot rules, git: watching a PR/MR also covers its pipeline's outcome and merge conflicts with the target branch,
   checked by hand after every push and event until `watch-pr` reports them (spec
   `docs/specs/2026-12-13-watch-pr-pipeline-and-conflicts.md`).
