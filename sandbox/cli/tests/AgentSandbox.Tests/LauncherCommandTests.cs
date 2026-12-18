@@ -20,7 +20,7 @@ public sealed class LauncherCommandTests
 	[Fact]
 	public async Task Parses_every_flag_and_passes_everything_after_the_separator_through()
 	{
-		(await InvokeAsync("--no-attach", "--recreate", "--yes", "--force-pull", "--direct", "--name", "blog-1", "~/repo", "--", "-c", "--", "--name", "x"))
+		(await InvokeAsync("--no-attach", "--recreate", "--yes", "--force-pull", "--direct", "--direct-repo", "--name", "blog-1", "~/repo", "--", "-c", "--", "--name", "x"))
 			.Should().Be(0);
 
 		_options.Should().BeEquivalentTo(new LauncherOptions
@@ -32,6 +32,7 @@ public sealed class LauncherCommandTests
 			Yes = true,
 			ForcePull = true,
 			Direct = true,
+			DirectRepo = true,
 			AgentArguments = ["-c", "--", "--name", "x"],
 		});
 	}
@@ -72,7 +73,7 @@ public sealed class LauncherCommandTests
 		(await InvokeAsync("help")).Should().Be(0);
 
 		// No heading such as "Usage:" here: System.CommandLine translates those to the machine's language
-		_output.ToString().Should().Be(optionHelp).And.Contain("PATH").And.Contain("--recreate").And.Contain("--direct").And.Contain("help");
+		_output.ToString().Should().Be(optionHelp).And.Contain("PATH").And.Contain("--recreate").And.Contain("--direct").And.Contain("--direct-repo").And.Contain("help");
 		_options.Should().BeNull();
 	}
 

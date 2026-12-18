@@ -46,7 +46,9 @@ Out of scope (non-goals):
 Functional:
 
 1. `agent-sandbox --direct <path>` must create (or attach to) a sandbox bind-mounted directly at `<path>`
-   (`sbx create` without `--clone`), regardless of whether `<path>` is a single git repository.
+   (`sbx create` without `--clone`). Changed during implementation: when `<path>` is inside a git repository,
+   `--direct` stops with an error and `--direct-repo` is needed instead, because the sandbox can then write the
+   repository's `.git` (hooks, `core.fsmonitor`, `core.worktree`), which git on the host runs or trusts.
 2. Without `--direct`, `agent-sandbox <path>` must keep using clone mode when `<path>` resolves to a single git
    repository (unchanged behaviour).
 3. Without `--direct`, when `<path>` does **not** resolve to a single git repository, `agent-sandbox` must
@@ -89,6 +91,8 @@ Scenario: Single repo, no flag — unchanged clone mode
 Scenario: Single repo, explicit direct mode
   Given "<path>" resolves to a single git repository
   When I run `agent-sandbox --direct <path>`
+  Then agent-sandbox stops with an error that names the repository and suggests clone mode or `--direct-repo`
+  When I run `agent-sandbox --direct-repo <path>`
   Then the sandbox is created with `sbx create ...` (no `--clone`)
   And the host working tree is bind-mounted, not cloned
 
@@ -154,11 +158,13 @@ Scenario: Mode of an existing sandbox can't be determined
 
 - New flag: `--direct` (boolean, no argument). Forces direct (bind-mount) mode for the given path, i.e. omits
   `--clone` from the underlying `sbx create` call. Usable together with any existing flag (`--name`, `--recreate`,
-  `--yes`, `--no-attach`).
+  `--yes`, `--no-attach`). Refused inside a git repository (requirement 1).
+- New flag: `--direct-repo` (boolean, no argument), added during implementation: like `--direct`, also inside a git
+  repository, without asking git.
 - Usage line changes from:
   `agent-sandbox [--no-attach] [--recreate] [--yes] [--name NAME] [REPO_PATH] [-- CLAUDE_ARGS...]`
   to:
-  `agent-sandbox [--no-attach] [--recreate] [--yes] [--direct] [--name NAME] [PATH] [-- CLAUDE_ARGS...]`
+  `agent-sandbox [--no-attach] [--recreate] [--yes] [--direct | --direct-repo] [--name NAME] [PATH] [-- CLAUDE_ARGS...]`
   (`REPO_PATH` renamed to `PATH` in help text/docs, since it no longer has to be a repo).
 - Path resolution:
   - Clone mode (default, single-repo path): `repo=$(git -C "$path" rev-parse --show-toplevel)`, unchanged.

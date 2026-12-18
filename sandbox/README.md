@@ -259,7 +259,8 @@ By default the sandbox works on a clone of the repository that contains the path
 tree, and `--recreate` checks it for unpushed commits. `--direct` mounts the path itself instead (`sbx create` without
 `--clone`): the sandbox edits the host's files, which appear on the host at once, and the path doesn't have to be a
 repository, e.g. a parent directory of several repositories. A path that isn't inside a git repository is mounted
-directly without `--direct`, with a notice. The sandbox is named after the repository or the directory.
+directly without `--direct`, with a notice. A path inside one is refused with `--direct` and needs `--direct-repo`
+(see below). The sandbox is named after the repository or the directory.
 
 | Mode                | For                                          | `--recreate`                             |
 |---------------------|----------------------------------------------|------------------------------------------|
@@ -274,9 +275,9 @@ An existing sandbox is attached to only when it was made the same way from the s
 Direct mode gives up the clone's isolation: the sandbox can write the mounted repositories' `.git` too, so a hook or a
 `core.fsmonitor`/`core.sshCommand` setting it leaves there runs on the Mac the next time git runs in that directory
 there. The launcher's own git calls in such a directory turn hooks and fsmonitor off; your git, editor and IDE don't.
-Use clone mode for a repository you also work in on the Mac, and direct mode for directories only the sandbox uses,
-such as the reviewer's (docs/specs/2026-12-18-reviewer-bot.md), or check `.git/config` and `.git/hooks` before using
-git there yourself.
+That's why `--direct` refuses a path inside a git repository and `--direct-repo` is needed to mount one anyway. Use
+clone mode for a repository you also work in on the Mac, and direct mode for directories only the sandbox uses, or
+check `.git/config` and `.git/hooks` before using git there yourself.
 
 ### Several sandboxes for one repository
 

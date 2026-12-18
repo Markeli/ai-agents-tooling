@@ -221,7 +221,7 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
-	public async Task Direct_mounts_a_repository_without_asking_git_or_cloning()
+	public async Task Direct_repo_mounts_a_repository_without_asking_git_or_cloning()
 	{
 		var fixture = new LauncherFixture();
 		fixture.Runner.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app", _ =>
@@ -230,11 +230,40 @@ public sealed class LauncherTests
 			return new ProcessResult(0);
 		});
 
-		(await fixture.RunAsync(Defaults with { Direct = true })).Should().Be(0);
+		(await fixture.RunAsync(Defaults with { DirectRepo = true })).Should().Be(0);
 
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("git") || c.Contains("--clone"));
 		fixture.Runner.CommandLines.First().Should().Be("sh -c cd -- \"$1\" && pwd -P sh /work/app");
 		fixture.Error.ToString().Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task Direct_refuses_a_directory_inside_a_git_repository()
+	{
+		var fixture = new LauncherFixture();
+
+		var act = () => fixture.RunAsync(Defaults with { Direct = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"/work/app is in the git repository /work/app: mounted directly, the sandbox can write its .git, which git on the "
+			+ "Mac then runs (hooks, core.fsmonitor); use clone mode, or --direct-repo to mount it anyway");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx"));
+	}
+
+	[Fact]
+	public async Task Direct_mounts_a_directory_outside_any_repository_without_a_notice()
+	{
+		var fixture = new LauncherFixture("work");
+		fixture.Runner.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work", _ =>
+		{
+			fixture.Exists = true;
+			return new ProcessResult(0);
+		});
+
+		(await fixture.RunAsync(Defaults with { Path = "/work", Direct = true })).Should().Be(0);
+
+		fixture.Error.ToString().Should().BeEmpty();
+		fixture.Runner.CommandLines.Last().Should().Be("sbx run --name work");
 	}
 
 	[Fact]
@@ -249,14 +278,14 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
-	public async Task Direct_stops_with_the_shells_message_when_the_directory_is_missing()
+	public async Task Direct_repo_stops_with_the_shells_message_when_the_directory_is_missing()
 	{
 		var fixture = new LauncherFixture();
 		fixture.Runner.On(
 			"sh -c cd -- \"$1\" && pwd -P sh /nowhere",
 			new ProcessResult(2, StdErr: "sh: 1: cd: can't cd to /nowhere\n"));
 
-		var act = () => fixture.RunAsync(Defaults with { Path = "/nowhere", Direct = true });
+		var act = () => fixture.RunAsync(Defaults with { Path = "/nowhere", DirectRepo = true });
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.ExitCode.Should().Be(2);
 		fixture.Error.ToString().Should().Be("sh: 1: cd: can't cd to /nowhere\n");
@@ -268,7 +297,7 @@ public sealed class LauncherTests
 	{
 		var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.DirectInspect("/work/app") };
 
-		(await fixture.RunAsync(Defaults with { Direct = true })).Should().Be(0);
+		(await fixture.RunAsync(Defaults with { DirectRepo = true })).Should().Be(0);
 
 		fixture.Runner.CommandLines.Should().ContainInOrder("sbx inspect app --json", "sbx run --name app");
 	}
@@ -286,7 +315,7 @@ public sealed class LauncherTests
 			Inspect = existingClone ? LauncherFixture.CloneInspect(existingPath) : LauncherFixture.DirectInspect(existingPath),
 		};
 
-		var act = () => fixture.RunAsync(Defaults with { Direct = !askClone });
+		var act = () => fixture.RunAsync(Defaults with { DirectRepo = !askClone });
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			$"{message}: use --recreate to replace it, or --name to keep both");
@@ -499,7 +528,7 @@ public sealed class LauncherTests
 			.On("git -C /repos/app fetch sandbox-work --quiet", 0)
 			.On("git -C /repos/app rev-list --max-count=1 --remotes=sandbox-work --not --remotes=origin", 0, "abc123\n");
 
-		var act = () => fixture.RunAsync(Defaults with { Name = "work", Direct = true, Recreate = true });
+		var act = () => fixture.RunAsync(Defaults with { Name = "work", DirectRepo = true, Recreate = true });
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			"sandbox-work has commits not pushed to origin (e.g. abc123); push them first, then retry --recreate");
@@ -533,7 +562,7 @@ public sealed class LauncherTests
 			return new ProcessResult(0);
 		});
 
-		(await fixture.RunAsync(Defaults with { Recreate = true, Direct = true })).Should().Be(0);
+		(await fixture.RunAsync(Defaults with { Recreate = true, DirectRepo = true })).Should().Be(0);
 
 		fixture.Runner.CommandLines.Should().ContainInOrder(
 			"git -C /work/app fetch sandbox-app --quiet",
@@ -547,7 +576,7 @@ public sealed class LauncherTests
 		var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.DirectInspect("/work/app") };
 		fixture.Runner.On("sbx exec app true", 1);
 
-		var act = () => fixture.RunAsync(Defaults with { Recreate = true, Direct = true });
+		var act = () => fixture.RunAsync(Defaults with { Recreate = true, DirectRepo = true });
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			"cannot start app to check that it isn't a clone; nothing was removed");

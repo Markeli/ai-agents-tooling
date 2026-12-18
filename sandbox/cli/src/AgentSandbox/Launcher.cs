@@ -92,7 +92,7 @@ internal sealed partial class Launcher(
 	// (docs/specs/2026-10-16-sandbox-direct-mode.md)
 	private async Task<SandboxSource> ResolveSourceAsync(LauncherOptions options, CancellationToken cancellationToken)
 	{
-		if (options.Direct)
+		if (options.DirectRepo)
 		{
 			return SandboxSource.Direct(await ResolveDirectoryAsync(options.Path, cancellationToken));
 		}
@@ -104,6 +104,14 @@ internal sealed partial class Launcher(
 				Environment = new Dictionary<string, string> { ["LC_ALL"] = "C" },
 			},
 			cancellationToken);
+		if (result.Succeeded && options.Direct)
+		{
+			throw new LauncherException(
+				$"{options.Path} is in the git repository {result.StdOut.TrimEnd('\r', '\n')}: mounted directly, the sandbox "
+				+ "can write its .git, which git on the Mac then runs (hooks, core.fsmonitor); use clone mode, or "
+				+ "--direct-repo to mount it anyway");
+		}
+
 		if (result.Succeeded)
 		{
 			// A directly mounted .git can set core.worktree and so name any directory as the top level: such a repository
@@ -132,7 +140,11 @@ internal sealed partial class Launcher(
 		}
 
 		var path = await ResolveDirectoryAsync(options.Path, cancellationToken);
-		await error.WriteLineAsync($"agent-sandbox: {path} is not in a git repository, mounting it directly (--direct)");
+		if (!options.Direct)
+		{
+			await error.WriteLineAsync($"agent-sandbox: {path} is not in a git repository, mounting it directly (--direct)");
+		}
+
 		return SandboxSource.Direct(path);
 	}
 

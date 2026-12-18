@@ -4,7 +4,7 @@ using AgentSandbox.Mcp;
 namespace AgentSandbox;
 
 /// <summary>
-/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--direct] [--name NAME] [PATH] [-- AGENT_ARGS]</c>,
+/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--direct | --direct-repo] [--name NAME] [PATH] [-- AGENT_ARGS]</c>,
 /// plus <c>agent-sandbox help</c> and <c>agent-sandbox mcp setup grafana --url URL [...]</c>; turns it into
 /// <see cref="LauncherOptions"/> and runs the launcher, or into <see cref="GrafanaSetupOptions"/> and runs the setup.
 /// </summary>
@@ -39,7 +39,14 @@ internal sealed class LauncherCommand
 
 	private readonly Option<bool> _direct = new("--direct")
 	{
-		Description = "Mount PATH directly instead of cloning its repository; implied when PATH isn't in a git repository",
+		Description = "Mount PATH directly instead of cloning; refused inside a git repository, implied outside one",
+		Arity = ArgumentArity.Zero,
+	};
+
+	private readonly Option<bool> _directRepo = new("--direct-repo")
+	{
+		Description = "Mount PATH directly even inside a git repository: the sandbox can write its .git, which git on the "
+			+ "Mac then runs",
 		Arity = ArgumentArity.Zero,
 	};
 
@@ -70,7 +77,7 @@ internal sealed class LauncherCommand
 			+ "running the agent as markeli-agent. "
 			+ "Arguments after -- go to the agent.")
 		{
-			_noAttach, _recreate, _yes, _forcePull, _direct, _name, _path, CreateHelpCommand(output),
+			_noAttach, _recreate, _yes, _forcePull, _direct, _directRepo, _name, _path, CreateHelpCommand(output),
 			CreateMcpCommand(setupGrafana, agentArguments),
 		};
 		_root.SetAction((result, cancellationToken) => run(ToOptions(result, agentArguments), cancellationToken));
@@ -147,6 +154,7 @@ internal sealed class LauncherCommand
 			Yes = result.GetValue(_yes),
 			ForcePull = result.GetValue(_forcePull),
 			Direct = result.GetValue(_direct),
+			DirectRepo = result.GetValue(_directRepo),
 			AgentArguments = agentArguments,
 		};
 	}
