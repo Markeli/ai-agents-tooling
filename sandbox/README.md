@@ -301,13 +301,14 @@ each other.
 ## Kits, setup and schedules
 
 A kit under `sandbox/kits/` can have an `agent-sandbox.yaml` next to its `spec.yaml` (ADR 0007; sbx reads only
-`spec.yaml`; a kit without one is a plain sbx kit with nothing to set up): the sandbox's default name and workspace, its secrets, managed settings to install in it and a command
-to run on a schedule. `agent-sandbox --kit <kit>` creates a sandbox from it; while doing so it asks in the terminal for
-the secrets that aren't set up yet — a Keychain item's value, not echoed, or a whole GitHub App: a link that registers
-it with the kit's settings, the App ID, the `.pem` (stored base64 in the Keychain, the file deleted if you agree) and
-the installation, found through the App's API. The Apps' ids go to `~/.config/agent-sandbox/github-apps.json`; later
-runs ask nothing. Loading a kit checks `agent-sandbox.yaml` against `spec.yaml`: a secret that is neither a
-credential of the spec nor one of sbx's own services, or a required credential without a secret, stops it.
+`spec.yaml`; a kit without one is a plain sbx kit with nothing to set up): the sandbox's default name and workspace, its
+secrets, managed settings to install in it and a command to run on a schedule. `agent-sandbox --kit <kit>` creates a
+sandbox from it; while doing so it asks in the terminal for the secrets that aren't set up yet — a Keychain item's
+value, not echoed, or a whole GitHub App: a link that registers it with the kit's settings, the App ID, the `.pem`
+(stored base64 in the Keychain, the file deleted if you agree) and the installation, found through the App's API. The
+Apps' ids go to `~/.config/agent-sandbox/github-apps.json`; later runs ask nothing. Loading a kit checks
+`agent-sandbox.yaml` against `spec.yaml`: a secret that is neither a credential of the spec nor one of sbx's own
+services, or a required credential without a secret, stops it.
 
 ```bash
 agent-sandbox --kit markeli-reviewer-claude                  # the reviewer, over ~/.local/share/agent-sandbox/reviewer

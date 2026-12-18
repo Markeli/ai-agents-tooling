@@ -9,27 +9,25 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 ### Added
 
 - `--kit KIT` creates the sandbox from any embedded kit, and a kit can have an `agent-sandbox.yaml` next to its
-  `spec.yaml` (ADR 0007; without one it is a plain sbx kit with nothing to set up): the default sandbox name and workspace, the secrets, managed settings installed in the
-  sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json` on every run and before a schedule starts) and a
-  schedule. While a sandbox is created, the kit's
-  secrets that aren't set up are asked for in the terminal: a Keychain item's value (not echoed), or a GitHub App
-  (a link that registers it with the kit's settings, the App ID, the `.pem` stored in the Keychain through
-  `security -i`, the installation found through the App's API; ids in `~/.config/agent-sandbox/github-apps.json`).
-  Without a terminal a missing secret stops before anything is created or removed. Loading a kit checks the profile
-  against `spec.yaml`: secrets sbx would never inject and required credentials without a secret stop it. YAML is read
-  with YamlDotNet, the tool's new dependency.
-- `--no-workspace` creates a sandbox without a path (`sbx inspect` shows it with no workspace and no clone mount).
-- `agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]`, `stop`, `status`, `ls` and the hidden
-  `tick`: a launchd job per sandbox that runs the command (by default the one of the sandbox's kit) through `sbx exec`,
-  restoring the bot's SSH agent first (the job keeps the socket, key and state directory it was started with), with
-  one notification after three failed runs in a row. `--recreate` pauses a sandbox's schedule while it replaces the
-  sandbox and resumes it in the new sandbox's directory.
-- An existing sandbox is attached to only when `sbx inspect` lists the kit asked for (`markeli-claude` counts as
-  `markeli-agent-claude`); otherwise `--recreate` replaces it.
-- `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
-  GitHub App from its private key in the Keychain, for a `github-app` secret (`sbx secret set --command`).
-- The kit `markeli-reviewer-claude`: the reviewer bot (docs/specs/2026-12-18-reviewer-bot.md), with a GitHub App and
-  a GitLab service account, deny rules for `git push` and `git commit`, and one pass of the review skill every 30 s.
+  `spec.yaml` (ADR 0007; without one it is a plain sbx kit with nothing to set up): the default sandbox name and
+  workspace, the secrets, managed settings installed in the sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json`
+  on every run and before a schedule starts) and a schedule. While a sandbox is created, the kit's secrets that aren't
+  set up are asked for in the terminal: a Keychain item's value (not echoed), or a GitHub App (a link that registers it
+  with the kit's settings, the App ID, the `.pem` stored in the Keychain through `security -i`, the installation found
+  through the App's API; ids in `~/.config/agent-sandbox/github-apps.json`). Without a terminal a missing secret stops
+  before anything is created or removed. Loading a kit checks the profile against `spec.yaml`: secrets sbx would never
+  inject and required credentials without a secret stop it. YAML is read with YamlDotNet, the tool's new dependency. -
+  `--no-workspace` creates a sandbox without a path (`sbx inspect` shows it with no workspace and no clone mount). -
+  `agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]`, `stop`, `status`, `ls` and the hidden `tick`: a
+  launchd job per sandbox that runs the command (by default the one of the sandbox's kit) through `sbx exec`, restoring
+  the bot's SSH agent first (the job keeps the socket, key and state directory it was started with), with one
+  notification after three failed runs in a row. `--recreate` pauses a sandbox's schedule while it replaces the sandbox
+  and resumes it in the new sandbox's directory. - An existing sandbox is attached to only when `sbx inspect` lists the
+  kit asked for (`markeli-claude` counts as `markeli-agent-claude`); otherwise `--recreate` replaces it. -
+  `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
+  GitHub App from its private key in the Keychain, for a `github-app` secret (`sbx secret set --command`). - The kit
+  `markeli-reviewer-claude`: the reviewer bot (docs/specs/2026-12-18-reviewer-bot.md), with a GitHub App and a GitLab
+  service account, deny rules for `git push` and `git commit`, and one pass of the review skill every 30 s.
 
 - `--direct` mounts the path itself (`sbx create` without `--clone`) instead of cloning its repository, so a sandbox
   can work on a directory that isn't a repository, such as a parent directory of several (#10,
