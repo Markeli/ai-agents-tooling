@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using YamlDotNet.Core;
+using YamlDotNet.Serialization;
 
 namespace AgentSandbox;
 
 /// <summary>
-/// What agent-sandbox needs to know about a kit beyond sbx's <c>spec.yaml</c>: <c>agent-sandbox.json</c> next to it.
+/// What agent-sandbox needs to know about a kit beyond sbx's <c>spec.yaml</c>: <c>agent-sandbox.yaml</c> next to it.
 /// sbx reads only <c>spec.yaml</c>.
 /// </summary>
 /// <param name="Secrets">The sandbox-scoped sbx secrets, asked for when missing while the sandbox is created.</param>
@@ -21,26 +23,29 @@ internal sealed record KitProfile(
 	string? ManagedSettings = null,
 	KitSchedule? Schedule = null)
 {
-	public const string FileName = "agent-sandbox.json";
+	public const string FileName = "agent-sandbox.yaml";
 
+	// YAML is read into plain values and checked through System.Text.Json: strict about unknown and missing fields, and
+	// the records stay immutable. Every YAML scalar arrives as a string, numbers included
 	private static readonly JsonSerializerOptions Json = new()
 	{
 		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+		NumberHandling = JsonNumberHandling.AllowReadingFromString,
 		UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
 		RespectNullableAnnotations = true,
 		RespectRequiredConstructorParameters = true,
 	};
 
-	/// <summary>Reads and checks a kit's <c>agent-sandbox.json</c>.</summary>
+	/// <summary>Reads and checks a kit's <c>agent-sandbox.yaml</c>.</summary>
 	/// <exception cref="LauncherException">The file is not a valid profile.</exception>
-	public static KitProfile Parse(string json, string kit)
+	public static KitProfile Parse(string yaml, string kit)
 	{
 		KitProfile? profile;
 		try
 		{
-			profile = JsonSerializer.Deserialize<KitProfile>(json, Json);
+			profile = JsonSerializer.Deserialize<KitProfile>(KitYaml.ToJson(yaml), Json);
 		}
-		catch (JsonException e)
+		catch (Exception e) when (e is JsonException or YamlException)
 		{
 			throw new LauncherException($"{FileName} of kit {kit} is invalid: {e.Message}");
 		}
@@ -111,3 +116,79 @@ internal sealed record KitSchedule(int Every, string Command);
 /// <summary>A kit as agent-sandbox uses it: where it is and its profile.</summary>
 /// <param name="ManagedSettings">The content of the profile's managed settings file, if any.</param>
 internal sealed record ResolvedKit(string Name, KitProfile Profile, string? ManagedSettings);
+
+/// <summary>YAML read into plain values (maps, lists, strings).</summary>
+internal static class KitYaml
+{
+	private static readonly IDeserializer Reader = new DeserializerBuilder().Build();
+	private static readonly ISerializer JsonWriter = new SerializerBuilder().JsonCompatible().Build();
+
+	public static object? Read(string yaml) => Reader.Deserialize<object?>(yaml);
+
+	public static string ToJson(string yaml) => Read(yaml) is { } value ? JsonWriter.Serialize(value) : "null";
+}
+
+/// <summary>The credentials a kit's sbx <c>spec.yaml</c> declares, to check them against its profile.</summary>
+internal static class KitSpec
+{
+	public const string FileName = "spec.yaml";
+
+	/// <summary>The services sbx injects without a kit declaring them (Docker Sandboxes, "Credentials").</summary>
+	public static readonly IReadOnlySet<string> BuiltInServices = new HashSet<string>(StringComparer.Ordinal)
+	{
+		"anthropic", "cursor", "droid", "github", "google", "groq", "mistral", "nebius", "openai", "openrouter", "xai",
+	};
+
+	/// <summary>The <c>com.docker.sandbox/credential@1</c> capabilities: their service, and whether they are optional.</summary>
+	/// <exception cref="LauncherException">The file isn't YAML.</exception>
+	public static IReadOnlyList<(string Service, bool Optional)> Credentials(string yaml, string kit)
+	{
+		object? root;
+		try
+		{
+			root = KitYaml.Read(yaml);
+		}
+		catch (YamlException e)
+		{
+			throw new LauncherException($"{FileName} of kit {kit} isn't valid YAML: {e.Message}");
+		}
+
+		return Get(root, "capabilities") is IList<object?> capabilities
+			? capabilities
+				.Where(c => Get(c, "type") as string == "com.docker.sandbox/credential@1")
+				.Select(c => (Service: Get(Get(c, "config"), "service") as string ?? string.Empty, Optional: Get(c, "optional") as string == "true"))
+				.ToArray()
+			: [];
+	}
+
+	private static object? Get(object? map, string key) =>
+		map is IDictionary<object, object?> dictionary && dictionary.TryGetValue(key, out var value) ? value : null;
+
+	/// <summary>Stops when the profile's secrets and the spec's credentials don't match.</summary>
+	/// <exception cref="LauncherException">
+	/// A secret sbx would never inject (neither a credential of the spec nor a built-in service), or a credential the spec
+	/// requires that the profile doesn't set up.
+	/// </exception>
+	public static void Check(KitProfile profile, string specYaml, string kit)
+	{
+		var credentials = Credentials(specYaml, kit);
+		foreach (var secret in profile.Secrets)
+		{
+			if (!BuiltInServices.Contains(secret.Service) && credentials.All(c => c.Service != secret.Service))
+			{
+				throw new LauncherException(
+					$"kit {kit}: {KitProfile.FileName} sets up a {secret.Service} secret, but {FileName} declares no credential "
+					+ $"for it and it isn't one of sbx's own services, so sbx would never use it");
+			}
+		}
+
+		foreach (var (service, optional) in credentials)
+		{
+			if (!optional && profile.Secrets.All(s => s.Service != service))
+			{
+				throw new LauncherException(
+					$"kit {kit}: {FileName} requires the credential {service}, which {KitProfile.FileName} doesn't set up");
+			}
+		}
+	}
+}

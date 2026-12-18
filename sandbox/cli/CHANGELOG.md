@@ -8,14 +8,16 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Added
 
-- `--kit KIT` creates the sandbox from any embedded kit, and every kit has an `agent-sandbox.json` next to its
+- `--kit KIT` creates the sandbox from any embedded kit, and every kit has an `agent-sandbox.yaml` next to its
   `spec.yaml` (ADR 0007): the default sandbox name and workspace, the secrets, managed settings installed in the
   sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json` on every run and before a schedule starts) and a
   schedule. While a sandbox is created, the kit's
   secrets that aren't set up are asked for in the terminal: a Keychain item's value (not echoed), or a GitHub App
   (a link that registers it with the kit's settings, the App ID, the `.pem` stored in the Keychain through
   `security -i`, the installation found through the App's API; ids in `~/.config/agent-sandbox/github-apps.json`).
-  Without a terminal a missing secret stops before anything is created or removed.
+  Without a terminal a missing secret stops before anything is created or removed. Loading a kit checks the profile
+  against `spec.yaml`: secrets sbx would never inject and required credentials without a secret stop it. YAML is read
+  with YamlDotNet, the tool's new dependency.
 - `--no-workspace` creates a sandbox without a path (`sbx inspect` shows it with no workspace and no clone mount).
 - `agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]`, `stop`, `status`, `ls` and the hidden
   `tick`: a launchd job per sandbox that runs the command (by default the one of the sandbox's kit) through `sbx exec`,
@@ -41,7 +43,7 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
   of the new version has only the new names.
 - `schedule` and `github-app-token` are subcommands like `help` and `mcp`: write a directory with one of those names
   as `./schedule`.
-- The bot's Keychain items come from its kit's `agent-sandbox.json`; a missing one is asked for in a terminal.
+- The bot's Keychain items come from its kit's `agent-sandbox.yaml`; a missing one is asked for in a terminal.
 - `--recreate` checks the kit and the Keychain items before it removes the sandbox, so a missing item no longer
   leaves no sandbox at all.
 - An existing sandbox is attached to only when `sbx inspect <name> --json` shows it was made the same way (clone or

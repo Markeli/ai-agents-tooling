@@ -1,0 +1,10 @@
+# What agent-sandbox needs beyond spec.yaml (docs/adr/0007): where each sbx secret comes from and how to set it up.
+secrets:
+  - service: github
+    type: keychain
+    item: agent/personal-github
+    prompt: "The bot works on GitHub as markeli-agent: a personal access token of that account."
+  - service: gitlab
+    type: keychain
+    item: agent/personal-gitlab
+    prompt: "The bot works on GitLab.com as markeli-agent: a personal access token of that account with the api scope."

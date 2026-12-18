@@ -1,7 +1,7 @@
 # syntax=docker/sandbox-kit:3
 # The reviewer's v3 mixin for the published claude kit (docs/specs/2026-12-18-reviewer-bot.md): markeli-agent-claude
 # without the Plannotator port. Its own kit, so that the reviewer can lose the bot's SSH agent without touching the
-# bot's kit. agent-sandbox.json next to it: its secrets, the deny rules of managed-settings.json, the schedule.
+# bot's kit. agent-sandbox.yaml next to it: its secrets, the deny rules of managed-settings.json, the schedule.
 schemaVersion: "3"
 kind: mixin
 displayName: Claude Code as markeli-reviewer

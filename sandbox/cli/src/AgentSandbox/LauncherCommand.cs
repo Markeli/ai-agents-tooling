@@ -46,7 +46,7 @@ internal sealed class LauncherCommand
 
 	private readonly Option<string> _kit = new("--kit")
 	{
-		Description = "The embedded kit to create the sandbox from (default markeli-agent-claude); its agent-sandbox.json "
+		Description = "The embedded kit to create the sandbox from (default markeli-agent-claude); its agent-sandbox.yaml "
 			+ "names its secrets, asked for while the sandbox is created",
 	};
 

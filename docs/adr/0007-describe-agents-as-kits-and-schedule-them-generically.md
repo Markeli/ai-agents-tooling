@@ -22,7 +22,7 @@ settings to install, a command to run periodically.
 - A new kind of agent is a new kit directory, not new launcher code.
 - What a kit needs lives with the kit, in one directory, reviewed together.
 - Setup belongs to creating the sandbox; scheduling is a separate, generic step.
-- No new dependency in the tool.
+- One format for the kit: YAML, like `spec.yaml`.
 
 ## Considered options
 
@@ -33,28 +33,36 @@ settings to install, a command to run periodically.
 
 ### Option 2: a profile file next to `spec.yaml`, generic creation and `schedule`
 
-- Good: the reviewer is `sandbox/kits/markeli-reviewer-claude/` (`spec.yaml` for sbx, `agent-sandbox.json` and
+- Good: the reviewer is `sandbox/kits/markeli-reviewer-claude/` (`spec.yaml` for sbx, `agent-sandbox.yaml` and
   `managed-settings.json` for agent-sandbox); the bot's kit gets a profile too, so its secrets stop being constants;
   `agent-sandbox schedule` works for any sandbox and command.
 - Bad: `sbx kit validate` sees extra files in the kit directory, unchecked here (no sbx in the agent sandbox); the
   profile is a second format to keep in sync with `spec.yaml` (the `service` names).
 
-### Option 3: profiles in a directory of their own (`sandbox/kit-profiles/<kit>.json`)
+### Option 3: profiles in a directory of their own (`sandbox/kit-profiles/<kit>.yaml`)
 
 - Good: sbx never sees the file.
 - Bad: what belongs to one kit is in two places.
 
 ## Decision
 
-Chosen option: **a profile file next to `spec.yaml`** (Option 2), the owner's choice, in JSON so that the tool needs no
-YAML library. `agent-sandbox --kit <kit>` creates a sandbox from any embedded kit and sets up its secrets in the
-terminal while creating it; `agent-sandbox schedule start|stop|status|ls <sandbox>` runs the kit's command (or one
-given) through launchd.
+Chosen option: **a profile file next to `spec.yaml`** (Option 2), the owner's choice, in YAML like `spec.yaml`.
+`agent-sandbox --kit <kit>` creates a sandbox from any embedded kit and sets up its secrets in the terminal while
+creating it; `agent-sandbox schedule start|stop|status|ls <sandbox>` runs the kit's command (or one given) through
+launchd. Loading a kit checks its profile against `spec.yaml`: every secret must be a credential the spec declares or
+one of sbx's built-in services, and every credential the spec requires must be set up, since a mismatch otherwise
+fails silently inside the sandbox.
+
+YAML is read with YamlDotNet, a new dependency of the tool: the Curiosus package for YAML,
+`Curiosus.Configuration.YML`, is an application configuration provider (layered `config*.yml`, environment variables
+and command line arguments bound to a POCO), not a parser for a given file, and environment variables must not
+override a kit.
 
 ## Consequences
 
 - Positive: the reviewer is data, not code; a kit can declare `keychain` and `github-app` secrets, managed settings
   and a schedule; the bot's missing Keychain items are asked for too instead of only being reported.
 - Negative: `make validate` on the owner's Mac has to confirm sbx accepts the extra files; the secret kinds and the
-  schedule are still implemented in agent-sandbox, so a new kind of secret is code.
+  schedule are still implemented in agent-sandbox, so a new kind of secret is code; YamlDotNet is a new dependency;
+  the list of sbx's built-in services is copied from its documentation and has to follow it.
 - Follow-ups: more secret kinds when a kit needs one; choosing a kit for the bot's own sandboxes is #31.

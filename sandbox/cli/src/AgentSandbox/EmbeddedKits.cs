@@ -136,10 +136,10 @@ internal static class EmbeddedKits
 			.Select(n => (n, n[ResourcePrefix.Length..].Replace('\\', '/')));
 
 	/// <summary>
-	/// Reads the kit <paramref name="kit"/> and its <c>agent-sandbox.json</c> from <paramref name="directory"/>, or from the
+	/// Reads the kit <paramref name="kit"/> and its <c>agent-sandbox.yaml</c> from <paramref name="directory"/>, or from the
 	/// tool when it is <see langword="null"/>, without writing anything.
 	/// </summary>
-	/// <exception cref="LauncherException">The kit doesn't exist or has no valid <c>agent-sandbox.json</c>.</exception>
+	/// <exception cref="LauncherException">The kit doesn't exist or has no valid <c>agent-sandbox.yaml</c>.</exception>
 	public static async Task<ResolvedKit> LoadAsync(string kit, string? directory, CancellationToken cancellationToken)
 	{
 		var profile = KitProfile.Parse(
@@ -148,6 +148,11 @@ internal static class EmbeddedKits
 					Names.Contains(kit) || directory is not null
 						? $"kit {kit} has no {KitProfile.FileName}"
 						: $"no kit named '{kit}'; the tool has: {string.Join(", ", Names)}"),
+			kit);
+		KitSpec.Check(
+			profile,
+			await ReadAsync(kit, directory, KitSpec.FileName, cancellationToken)
+				?? throw new LauncherException($"kit {kit} has no {KitSpec.FileName}"),
 			kit);
 		var settings = profile.ManagedSettings is { } file
 			? await ReadAsync(kit, directory, file, cancellationToken)

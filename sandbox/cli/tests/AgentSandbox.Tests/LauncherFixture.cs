@@ -57,7 +57,7 @@ internal sealed class LauncherFixture
 		Settings = DefaultSettings();
 	}
 
-	/// <summary>The bot kit's secrets, as in its agent-sandbox.json.</summary>
+	/// <summary>The bot kit's secrets, as in its agent-sandbox.yaml.</summary>
 	public static KitProfile BotProfile { get; } = new(
 		[
 			new KitSecret("github", KitSecretType.Keychain, "agent/personal-github", "the bot's GitHub token"),

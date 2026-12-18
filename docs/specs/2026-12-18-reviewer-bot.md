@@ -24,7 +24,7 @@ it agrees with the change; whether that approval counts for merging is set by th
 In scope:
 
 - `agent-sandbox`, generic (ADR 0007): sandboxes from any embedded kit (`--kit`, `--no-workspace`), whose
-  `agent-sandbox.json` names the secrets set up while the sandbox is created and its managed settings;
+  `agent-sandbox.yaml` names the secrets set up while the sandbox is created and its managed settings;
   `agent-sandbox schedule` to run a command in a sandbox every N seconds through `launchd`; a command that mints a
   GitHub App installation token for `sbx secret set --command`. Nothing in it is specific to the reviewer.
 - `sandbox/kits/markeli-reviewer-claude/`: an sbx kit for the reviewer; the bot's kit
@@ -55,7 +55,7 @@ Functional:
    agent-sandbox schedule start markeli-reviewer                               # run the kit's command every 30 s
    ```
 
-   `agent-sandbox --kit <kit>` reads the kit's `agent-sandbox.json` (requirement 3). Without a PATH it takes the kit's
+   `agent-sandbox --kit <kit>` reads the kit's `agent-sandbox.yaml` (requirement 3). Without a PATH it takes the kit's
    name (`markeli-reviewer`) and workspace (`~/.local/share/agent-sandbox/reviewer/`, made if needed and mounted in
    direct mode, #10; never the owner's working trees), or with `--no-workspace` no path at all (`sbx create` without
    one: nothing on the Mac is writable from the sandbox, and a recreate loses the clones, the state and the reports).
@@ -88,7 +88,7 @@ Functional:
    fetches PR/MR heads with git over SSH as #64 does, incrementally. It leaves out the Plannotator port. A kit of its
    own lets the reviewer drop the SSH agent later without touching the bot's kit.
 
-   The kit's `agent-sandbox.json` (read by agent-sandbox only; sbx reads `spec.yaml`) names the sandbox
+   The kit's `agent-sandbox.yaml` (read by agent-sandbox only; sbx reads `spec.yaml`) names the sandbox
    `markeli-reviewer`, its workspace, its secrets (`github`: a GitHub App `markeli-reviewer` with Pull requests write,
    Contents, Issues and Checks read; `gitlab`: the service account's token), its managed settings and its schedule
    (every 30 seconds, one pass of the review skill). The kit's `managed-settings.json` denies `Bash(git push*)`,
@@ -227,21 +227,21 @@ agent-sandbox schedule tick SANDBOX --directory DIR --command COMMAND        # r
 agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM
 ```
 
-Kit profile, `sandbox/kits/<kit>/agent-sandbox.json`:
+Kit profile, `sandbox/kits/<kit>/agent-sandbox.yaml`:
 
-```json
-{
-  "name": "markeli-reviewer",
-  "workspace": "~/.local/share/agent-sandbox/reviewer",
-  "secrets": [
-    {"service": "github", "type": "github-app", "item": "agent/reviewer-github-app", "refresh": "50m", "prompt": "…",
-     "app": {"name": "markeli-reviewer", "url": "…", "permissions": {"pull_requests": "write", "contents": "read"}}},
-    {"service": "gitlab", "type": "keychain", "item": "agent/reviewer-gitlab", "prompt": "…"}
-  ],
-  "managedSettings": "managed-settings.json",
-  "schedule": {"every": 30, "command": "python3 …/watch.py run --once --publish"}
-}
+```yaml
+name: markeli-reviewer
+workspace: ~/.local/share/agent-sandbox/reviewer
+secrets:
+  - {service: github, type: github-app, item: agent/reviewer-github-app, refresh: 50m, prompt: …,
+     app: {name: markeli-reviewer, url: …, permissions: {pull_requests: write, contents: read}}}
+  - {service: gitlab, type: keychain, item: agent/reviewer-gitlab, prompt: …}
+managedSettings: managed-settings.json
+schedule: {every: 30, command: python3 …/watch.py run --once --publish}
 ```
+
+Loading a kit checks its profile against `spec.yaml`: every secret's service is a `credential@1` the spec declares or
+one of sbx's built-in services, and every non-optional credential of the spec has a secret.
 
 Host configuration:
 
