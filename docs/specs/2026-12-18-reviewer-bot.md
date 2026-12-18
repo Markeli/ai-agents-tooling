@@ -23,7 +23,8 @@ In scope:
 
 - `agent-sandbox`: a reviewer sandbox per repository with the reviewer's secrets and kit, and a command that mints a
   GitHub App installation token for `sbx secret set --command`.
-- `sandbox/kits/markeli-reviewer/`: an sbx kit for the reviewer without the bot's SSH agent.
+- `sandbox/kits/markeli-reviewer-claude/`: an sbx kit for the reviewer without the bot's SSH agent; the bot's kit
+  `markeli-claude` is renamed `markeli-agent-claude` to match (Makefile, README, `agent-sandbox` and its tests).
 - The review skill from #64: GitHub support, which PRs/MRs it takes, approving.
 - The bot's side: the reviewer in the `watch-pr` authors, and a rule on how `markeli-agent` handles its comments.
 - Owner setup: the GitHub App, the GitLab service account, the Keychain items (Appendix).
@@ -41,8 +42,8 @@ Functional:
 
 1. `agent-sandbox --reviewer [other options] [REPO_PATH]` creates (once) and attaches to the reviewer sandbox of the
    repository, named `<name>-reviewer` (with `--name`, `<NAME>-reviewer`). It is created like the bot's sandbox (clone
-   mode, same image), but with the kit `markeli-reviewer` (requirement 3) instead of `markeli-claude`, without loading
-   or checking the bot's SSH agent, and with two sandbox-scoped secrets instead of the bot's:
+   mode, same image), but with the kit `markeli-reviewer-claude` (requirement 3) instead of `markeli-agent-claude`,
+   without loading or checking the bot's SSH agent, and with two sandbox-scoped secrets instead of the bot's:
    - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
      agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
      (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
@@ -58,11 +59,11 @@ Functional:
    - `POST https://api.github.com/app/installations/<id>/access_tokens` asking only for `pull_requests: write`,
      `contents: read`, `issues: read`, `checks: read`, `metadata: read`;
    - on any error writes `agent-sandbox: <message>` to stderr (GitHub's message, never the key or the JWT) and exits 1.
-3. `sandbox/kits/markeli-reviewer/spec.yaml`, embedded in `agent-sandbox` like `markeli-claude`: a v3 mixin for the
-   published `claude` kit with the same network allow-list and `gitlab` credential as `markeli-claude`, but without
-   the `ssh-agent` capability and without `github.com:22` and `gitlab.com:22`. A v3 sandbox gets an SSH agent only
-   when a kit asks for one, so the reviewer sandbox has no key: it can't push as `markeli-agent` even though
-   `ssh.agentSocketPath` is a global sbx setting. The skill fetches PR/MR heads over HTTPS (the project's web URL,
+3. `sandbox/kits/markeli-reviewer-claude/spec.yaml`, embedded in `agent-sandbox` like `markeli-agent-claude`: a v3
+   mixin for the published `claude` kit with the same network allow-list and `gitlab` credential as
+   `markeli-agent-claude`, but without the `ssh-agent` capability and without `github.com:22` and `gitlab.com:22`.
+   A v3 sandbox gets an SSH agent only when a kit asks for one, so the reviewer sandbox has no key: it can't push as
+   `markeli-agent` even though `ssh.agentSocketPath` is a global sbx setting. The skill fetches PR/MR heads over HTTPS (the project's web URL,
    not the clone's SSH `origin`), authenticated by the proxy as the reviewer.
 4. The review skill on GitHub takes an open, non-draft PR of the repository when:
    - its author is `markeli-agent`, or
