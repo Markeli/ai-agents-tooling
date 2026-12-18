@@ -3,7 +3,10 @@ using AgentSandbox.Processes;
 
 namespace AgentSandbox.Tests;
 
-/// <summary>A host where everything works: the repository /work/app, a running bot agent and both keychain items.</summary>
+/// <summary>
+/// A host where everything works: the repository /work/app, a running bot agent and both keychain items; an existing
+/// sandbox is a clone of /work/app unless <see cref="Inspect"/> says otherwise.
+/// </summary>
 internal sealed class LauncherFixture
 {
 	public const string Repo = "/work/app";
@@ -18,6 +21,10 @@ internal sealed class LauncherFixture
 			.On($"git -C {Repo} rev-parse --show-toplevel", 0, $"{Repo}\n")
 			.On("sbx settings get ssh.agentSocketPath", 0, $"{Socket}\n")
 			.On("sbx ls", _ => new ProcessResult(0, Exists ? $"SANDBOX   AGENT\n{Name}   claude\n" : "SANDBOX   AGENT\n"))
+			.On($"sbx inspect {Name} --json", _ => new ProcessResult(0, Inspect))
+			.OnProgram("sh", spec => spec.Arguments is ["-c", "cd -- \"$1\" && pwd -P", "sh", var path]
+				? new ProcessResult(0, $"{path.TrimEnd('/')}\n")
+				: null)
 			.On($"sbx secret set github --sandbox {Name} --command lookup agent/personal-github", 0)
 			.On($"sbx secret set gitlab --sandbox {Name} --command lookup agent/personal-gitlab", 0)
 			.On($"sbx create --clone --pull missing --name {Name} --template {Image} claude --kit {Kit} {Repo}", _ =>
@@ -41,6 +48,9 @@ internal sealed class LauncherFixture
 
 	public bool Exists { get; set; }
 
+	/// <summary>What <c>sbx inspect &lt;name&gt; --json</c> prints (trimmed output of sbx 0.49.1).</summary>
+	public string Inspect { get; set; } = CloneInspect(Repo);
+
 	public FakeProcessRunner Runner { get; } = new();
 
 	public FakeSecretStore Secrets { get; } = new("agent/personal-github", "agent/personal-gitlab");
@@ -49,10 +59,17 @@ internal sealed class LauncherFixture
 
 	public StringWriter Output { get; } = new();
 
+	public StringWriter Error { get; } = new();
+
 	public LauncherSettings Settings { get; set; } = new(Socket, "/home/owner/.ssh/markeli_agent", Image, _ => Task.FromResult(Kit));
 
 	public Task<int> RunAsync(LauncherOptions options) =>
-		new Launcher(Runner, Secrets, SshAgent, Output).RunAsync(options, Settings, CancellationToken.None);
+		new Launcher(Runner, Secrets, SshAgent, Output, Error).RunAsync(options, Settings, CancellationToken.None);
+
+	public static string CloneInspect(string repo) =>
+		$$"""{"name": "app", "state": "stopped", "workspace": "{{repo}}", "source_repo_dir": "{{repo}}"}""";
+
+	public static string DirectInspect(string path) => $$"""{"name": "app", "state": "stopped", "workspace": "{{path}}"}""";
 
 	private ProcessResult RemoveSandbox(ProcessSpec spec)
 	{

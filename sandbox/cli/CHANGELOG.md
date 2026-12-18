@@ -4,6 +4,26 @@ All notable changes to the `agent-sandbox` launcher (the `AgentSandbox` .NET too
 format follows [Keep a Changelog](https://keepachangelog.com) and versions follow [SemVer](https://semver.org). The
 first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSandbox.csproj`: `dotnet cake` checks it.
 
+## [Unreleased]
+
+### Added
+
+- `--direct` mounts the path itself (`sbx create` without `--clone`) instead of cloning its repository, so a sandbox
+  can work on a directory that isn't a repository, such as a parent directory of several (#10,
+  docs/specs/2026-10-16-sandbox-direct-mode.md). A path that isn't inside a git repository is mounted directly without
+  it, with a notice on stderr. The argument is now `PATH` instead of `REPO_PATH`.
+
+### Changed
+
+- An existing sandbox is attached to only when `sbx inspect <name> --json` shows it was made the same way (clone or
+  direct) from the same path; otherwise the launcher stops and suggests `--recreate` or `--name`. Before, `--name`
+  pointing at a sandbox of another repository attached to it silently.
+- `--recreate` checks a clone for unpushed commits in the repository it was cloned from (`source_repo_dir`), not in
+  the path given now, and removes a direct-mode sandbox without that check (after making sure the directory has no
+  `sandbox-<name>` clone remote). Directories are compared with symlinks resolved.
+- A path that git can't read (missing directory) still ends with git's message and exit code; a path outside any
+  repository no longer does.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added

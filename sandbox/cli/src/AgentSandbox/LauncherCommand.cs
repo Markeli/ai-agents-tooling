@@ -4,7 +4,7 @@ using AgentSandbox.Mcp;
 namespace AgentSandbox;
 
 /// <summary>
-/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--name NAME] [REPO_PATH] [-- AGENT_ARGS]</c>,
+/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--direct] [--name NAME] [PATH] [-- AGENT_ARGS]</c>,
 /// plus <c>agent-sandbox help</c> and <c>agent-sandbox mcp setup grafana --url URL [...]</c>; turns it into
 /// <see cref="LauncherOptions"/> and runs the launcher, or into <see cref="GrafanaSetupOptions"/> and runs the setup.
 /// </summary>
@@ -12,7 +12,7 @@ internal sealed class LauncherCommand
 {
 	private const string Separator = "--";
 
-	// Arity zero: a flag never takes the next token as its value, so in "--yes false" the "false" is REPO_PATH
+	// Arity zero: a flag never takes the next token as its value, so in "--yes false" the "false" is PATH
 	private readonly Option<bool> _noAttach = new("--no-attach")
 	{
 		Description = "Create the sandbox if needed, but don't attach to it",
@@ -37,14 +37,21 @@ internal sealed class LauncherCommand
 		Arity = ArgumentArity.Zero,
 	};
 
-	private readonly Option<string> _name = new("--name")
+	private readonly Option<bool> _direct = new("--direct")
 	{
-		Description = "Sandbox name (lowercase letters, digits, hyphens); defaults to the repository directory name",
+		Description = "Mount PATH directly instead of cloning its repository; implied when PATH isn't in a git repository",
+		Arity = ArgumentArity.Zero,
 	};
 
-	private readonly Argument<string> _repo = new("REPO_PATH")
+	private readonly Option<string> _name = new("--name")
 	{
-		Description = "The repository, or a directory inside it (write ./help or ./mcp for a directory named help or mcp)",
+		Description = "Sandbox name (lowercase letters, digits, hyphens); defaults to the repository or directory name",
+	};
+
+	private readonly Argument<string> _path = new("PATH")
+	{
+		Description = "The repository or a directory inside it, or with --direct any directory "
+			+ "(write ./help or ./mcp for a directory named help or mcp)",
 		Arity = ArgumentArity.ZeroOrOne,
 		DefaultValueFactory = _ => ".",
 	};
@@ -59,10 +66,11 @@ internal sealed class LauncherCommand
 	{
 		RejectOptionsAsValues();
 		_root = new RootCommand(
-			"Creates (once) and attaches to a clone-mode sandbox for a repository, running the agent as markeli-agent. "
+			"Creates (once) and attaches to a sandbox for a repository (a clone) or a directory (mounted directly), "
+			+ "running the agent as markeli-agent. "
 			+ "Arguments after -- go to the agent.")
 		{
-			_noAttach, _recreate, _yes, _forcePull, _name, _repo, CreateHelpCommand(output),
+			_noAttach, _recreate, _yes, _forcePull, _direct, _name, _path, CreateHelpCommand(output),
 			CreateMcpCommand(setupGrafana, agentArguments),
 		};
 		_root.SetAction((result, cancellationToken) => run(ToOptions(result, agentArguments), cancellationToken));
@@ -71,7 +79,7 @@ internal sealed class LauncherCommand
 	/// <summary>Parses <paramref name="args"/>, runs <paramref name="run"/> and returns the exit code.</summary>
 	/// <remarks>
 	/// Everything after the first <c>--</c> goes to the agent untouched. It is split off before parsing because
-	/// System.CommandLine would bind the first token after <c>--</c> to <c>REPO_PATH</c>. A
+	/// System.CommandLine would bind the first token after <c>--</c> to <c>PATH</c>. A
 	/// <see cref="LauncherException"/> or a file system error becomes <c>agent-sandbox: &lt;message&gt;</c> on
 	/// <paramref name="error"/>.
 	/// </remarks>
@@ -127,17 +135,18 @@ internal sealed class LauncherCommand
 		var name = result.GetValue(_name);
 		if (name is { Length: 0 })
 		{
-			throw new LauncherException("--name must not be empty; omit --name to use the repo-derived name");
+			throw new LauncherException("--name must not be empty; omit --name to use the name derived from PATH");
 		}
 
 		return new LauncherOptions
 		{
-			RepoPath = result.GetValue(_repo) ?? ".",
+			Path = result.GetValue(_path) ?? ".",
 			Name = name,
 			NoAttach = result.GetValue(_noAttach),
 			Recreate = result.GetValue(_recreate),
 			Yes = result.GetValue(_yes),
 			ForcePull = result.GetValue(_forcePull),
+			Direct = result.GetValue(_direct),
 			AgentArguments = agentArguments,
 		};
 	}
@@ -153,7 +162,7 @@ internal sealed class LauncherCommand
 				result.AddError($"--name needs a value, got the option '{value}'");
 			}
 		});
-		_repo.Validators.Add(result =>
+		_path.Validators.Add(result =>
 		{
 			if (result.Tokens.FirstOrDefault()?.Value is { } value && value.StartsWith('-'))
 			{

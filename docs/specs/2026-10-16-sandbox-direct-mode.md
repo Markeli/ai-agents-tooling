@@ -1,11 +1,14 @@
 # Sandbox: support creating from a path (direct mode), not just clone
 
-- Status: Approved
+- Status: Implemented
 - Date: 2026-10-16
 - Issue: https://github.com/Markeli/ai-agents-tooling/issues/10
 - ADRs: none
 
 ## Problem and goal
+
+Written for the bash launcher; implemented in the .NET tool that replaced it (ADR 0003), with the differences noted
+under Contracts and Test plan.
 
 `agent-sandbox` always runs `sbx create --clone ... "$repo"`, which requires `$repo` to resolve to a single git
 repository (`git -C "$repo" rev-parse --show-toplevel`) and gives the bot a standalone, isolated clone. There is no
@@ -160,7 +163,12 @@ Scenario: Mode of an existing sandbox can't be determined
 - Path resolution:
   - Clone mode (default, single-repo path): `repo=$(git -C "$path" rev-parse --show-toplevel)`, unchanged.
   - Direct mode (`--direct`, or auto-detected because the path isn't a single repo): `repo=$(cd "$path" && pwd)`
-    — the resolved absolute path, with no git involved.
+    — the resolved absolute path, with no git involved. The .NET tool runs `cd -- "$path" && pwd -P`: symlinks are
+    resolved as `git rev-parse` resolves them in clone mode, so `/tmp/x` and `/private/tmp/x` on macOS name one
+    sandbox, and a missing directory ends with the shell's message before any sbx call.
+  - Auto-detection in the .NET tool: `git rev-parse` runs with `LC_ALL=C`, and only its "not a git repository"
+    message means direct mode. Any other failure (a missing directory, git itself failing) still ends with git's
+    message and exit code, as before.
   - Sandbox name derivation (`basename "$repo" | tr '[:upper:]' '[:lower:]' | tr '._' '--'`, then the existing
     validation regex) is unchanged and applied identically in both modes, since both now produce `repo` as an
     absolute path first.
@@ -179,7 +187,8 @@ Scenario: Mode of an existing sandbox can't be determined
   { "name": "tmp-direct", "state": "stopped", "workspace": "/Users/markelow/dir" }
   ```
 
-  Parsed with `jq` (shipped with macOS since 15):
+  Parsed with `jq` (shipped with macOS since 15); the .NET tool parses it with `System.Text.Json`, by the same rules,
+  and a top level that isn't an object is unknown too:
   - `sbx inspect` fails, the output isn't JSON, or `.workspace` is missing or empty → mode unknown → error, no
     further action.
   - `.source_repo_dir` is a non-empty string → clone mode; it is the repository for the safety check and the path
@@ -197,9 +206,11 @@ Scenario: Mode of an existing sandbox can't be determined
 - A future sbx that renames `workspace` makes the mode unknown, which is an error. Renaming only `source_repo_dir`
   would make a clone look like direct mode, and `--recreate` would skip the safety check. To catch that, before
   removing a sandbox detected as direct mode, `agent-sandbox` checks whether the host repository at `.workspace` has
-  a `sandbox-<name>` remote (`git -C "$workspace" remote get-url "sandbox-$name"`, tolerating a non-repo path). sbx
-  adds that remote only for clones, and in clone mode `.workspace` equals `.source_repo_dir`, so a present remote
-  means the detection is wrong → mode unknown → error, nothing removed.
+  a `sandbox-<name>` remote (`git -C "$workspace" remote get-url "sandbox-$name"`, tolerating a non-repo path),
+  after starting it with `sbx exec <name> true` as the clone check does, since the remote exists only while the
+  sandbox runs; a sandbox that can't be started isn't removed. sbx adds that remote only for clones, and in clone
+  mode `.workspace` equals `.source_repo_dir`, so a present remote means the detection is wrong → mode unknown →
+  error, nothing removed.
 - Sandboxes created before this change are all clone mode with a `source_repo_dir` equal to their repository, so a
   plain `agent-sandbox <repo>` keeps attaching to them as today.
 - The `source_repo_dir` repository was moved or deleted on the host → the fetch fails and `--recreate` stops, as it
@@ -220,11 +231,15 @@ Scenario: Mode of an existing sandbox can't be determined
 
 ## Test plan
 
-No automated test suite exists for `sandbox/bin/agent-sandbox` today (it drives `sbx`/`git`/`ssh-agent`/keychain,
-which aren't mockable cheaply in CI). Verification is manual, against a real `sbx` install, covering the four
-`agent-sandbox`-facing scenarios above (single repo with/without `--direct`, non-repo parent path with/without
-`--direct`), the mode/path mismatch scenarios, and `--recreate` against a running and a stopped clone-mode sandbox,
-against a clone under the same `--name` with a different path, and against a direct-mode sandbox.
+The .NET tool covers the scenarios above with unit tests against a fake process runner (`LauncherTests`,
+`SandboxSourceTests`), including `sbx inspect` output that doesn't say the mode. Against a real `sbx`, by hand: the
+format of `sbx inspect --json` with the current sbx, and one clone and one direct sandbox end to end.
+
+The original plan, for the bash launcher: no automated test suite exists for `sandbox/bin/agent-sandbox` today (it
+drives `sbx`/`git`/`ssh-agent`/keychain, which aren't mockable cheaply in CI). Verification is manual, against a real
+`sbx` install, covering the four `agent-sandbox`-facing scenarios above (single repo with/without `--direct`, non-repo
+parent path with/without `--direct`), the mode/path mismatch scenarios, and `--recreate` against a running and a stopped
+clone-mode sandbox, against a clone under the same `--name` with a different path, and against a direct-mode sandbox.
 `shellcheck`/`shfmt` (already in the toolchain) continue to lint the script.
 
 ## Rollout

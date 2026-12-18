@@ -224,6 +224,7 @@ agent-sandbox ~/Development/Personal/<repo>      # create once, then attach
 agent-sandbox . -- -c                            # pass extra Claude Code args
 agent-sandbox --no-attach ~/Development/Personal/<repo>   # create/ensure, don't attach
 agent-sandbox --recreate ~/Development/Personal/<repo>    # see "Update or recreate a sandbox"
+agent-sandbox --direct ~/Development/Personal/<dir>       # mount a directory instead of cloning, see below
 agent-sandbox help                                       # all options (same as --help)
 agent-sandbox mcp setup grafana --url https://grafana.example.com   # see "MCP servers on the host"
 ```
@@ -245,11 +246,30 @@ That directory always mirrors the embedded kit; the kits of other tool versions 
 
 The sandbox is sbx's own `claude` agent with two additions, which needs sbx 0.51 or newer (built-in agents are
 published v3 kits since then; checked with 0.53.0): the toolchain image as its template and the kit as a mixin. The
-launcher runs `sbx create --clone --pull missing --name <name> --template <image> claude --kit <kit> <repo>`.
+launcher runs `sbx create --clone --pull missing --name <name> --template <image> claude --kit <kit> <repo>`, without
+`--clone` in direct mode.
 `AGENT_SANDBOX_IMAGE` replaces the image (default `ghcr.io/markeli/claude-sandbox:latest`). The kit asks for what a v3
 sandbox doesn't get by itself: the network rules, the Plannotator port, the gitlab credential and the bot's ssh-agent,
 limited to logging in as `git` on github.com and gitlab.com. Sandboxes created from the earlier v2 kit keep running;
 new ones can't be created from it.
+
+### Clone or direct mode
+
+By default the sandbox works on a clone of the repository that contains the path: isolated from the host's working
+tree, and `--recreate` checks it for unpushed commits. `--direct` mounts the path itself instead (`sbx create` without
+`--clone`): the sandbox edits the host's files, which appear on the host at once, and the path doesn't have to be a
+repository, e.g. a parent directory of several repositories. A path that isn't inside a git repository is mounted
+directly without `--direct`, with a notice. The sandbox is named after the repository or the directory.
+
+| Mode                | For                                          | `--recreate`                             |
+|---------------------|----------------------------------------------|------------------------------------------|
+| clone (default)     | one repository, host tree untouched          | refuses while there are unpushed commits |
+| direct (`--direct`) | several repositories, edits seen on the host | removes it: its files are the host's     |
+
+An existing sandbox is attached to only when it was made the same way from the same path, as `sbx inspect <name>
+--json` reports it; otherwise the launcher stops and suggests `--recreate` (replace it) or `--name` (keep both).
+`--recreate` is also how a sandbox switches between modes or paths. Spec:
+`docs/specs/2026-10-16-sandbox-direct-mode.md`.
 
 ### Several sandboxes for one repository
 
@@ -263,8 +283,8 @@ agent-sandbox --name blog-2 ~/Development/Personal/markeli.github.io
 
 `NAME` must be lowercase letters, digits and hyphens, starting with a letter or digit (so a slip like
 `--name --recreate` is rejected instead of naming a sandbox `--recreate`, and an empty `--name ''` is an error
-rather than a silent fallback — only omitting `--name` uses the default); it replaces the repo-derived default
-everywhere a sandbox is keyed by name — sandbox-scoped secrets, `sbx create`, `--recreate`'s `sandbox-<name>`
+rather than a silent fallback — only omitting `--name` uses the default); it replaces the default derived from the
+path everywhere a sandbox is keyed by name — sandbox-scoped secrets, `sbx create`, `--recreate`'s `sandbox-<name>`
 remote, `--no-attach`, and attach. Each named sandbox is its own independent clone with its own `sandbox-<name>`
 remote on the host (see "Update or recreate a sandbox"); use a separate branch per sandbox so they don't push over
 each other.
@@ -445,13 +465,16 @@ compare it with the [releases](https://github.com/Markeli/ai-agents-tooling/rele
 local `make load` build reports `0.0.0+local`. To recreate on a specific release instead of `latest`, pin the image
 ([Pinning the image and rolling back](#pinning-the-image-and-rolling-back)).
 
-`--recreate` refuses to remove a sandbox whose clone has commits not pushed to `origin`, checked via the
+`--recreate` refuses to remove a clone-mode sandbox whose clone has commits not pushed to `origin`, checked via the
 `sandbox-<name>` git remote that clone mode adds to the host repo (no access into the sandbox itself is needed).
 That remote (and its git-daemon) only exists while the sandbox is running, so `--recreate` starts a stopped
 sandbox itself before checking — no need to `sbx exec <name> true` it awake first. The check **cannot** detect
 uncommitted or staged-but-not-committed changes in the sandbox's working tree — the git-daemon that serves
 `sandbox-<name>` only exposes refs, not working-tree state — so push or otherwise save anything you care about
 before recreating, even when `--recreate` doesn't object.
+
+The check runs in the repository the sandbox was cloned from (`source_repo_dir` of `sbx inspect`), not in the path
+given now. A direct-mode sandbox is removed without it: its files are the host's own.
 
 Add `--yes` to skip `sbx rm`'s own confirmation prompt (it passes `--force` through), once the unpushed-commits
 check above has already passed — useful for running `--recreate` non-interactively.
