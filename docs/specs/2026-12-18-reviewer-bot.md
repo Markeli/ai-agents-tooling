@@ -321,4 +321,5 @@ GitLab service account `markeli-reviewer`:
   ```
 
 - In a project where its approval counts, turn on "Remove all approvals when commits are added to the source branch"
-  (requirement 5).
+  (requirement 5). Approval settings need GitLab Premium; on GitLab Free approvals don't gate merges, and the
+  reviewer's withdrawal is all there is.
