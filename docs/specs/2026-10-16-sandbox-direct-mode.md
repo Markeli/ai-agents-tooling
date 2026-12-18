@@ -180,9 +180,10 @@ Scenario: Mode of an existing sandbox can't be determined
     absolute path first.
 - `sbx create` invocation: clone mode keeps `sbx create --clone --pull "$pull" --name "$name" "$kit" "$repo"`;
   direct mode drops `--clone`: `sbx create --pull "$pull" --name "$name" "$kit" "$repo"`.
-- Existing sandbox detection: `sbx inspect "$name" --json`, which works without `agent-sandbox` persisting any state
-  of its own, is tied to the sandbox rather than to the invocation, and reports the same fields for running and
-  stopped sandboxes. Observed output (sbx v0.49.1), trimmed:
+- Existing sandbox detection (fields checked again for a clone with sbx 0.54.0 and daemon 0.56.0 on 2026-12-18:
+  `workspace` and `source_repo_dir` unchanged, among many more fields): `sbx inspect "$name" --json`, which works
+  without `agent-sandbox` persisting any state of its own, is tied to the sandbox rather than to the invocation, and
+  reports the same fields for running and stopped sandboxes. Observed output (sbx v0.49.1), trimmed:
 
   ```jsonc
   // clone mode (stopped)

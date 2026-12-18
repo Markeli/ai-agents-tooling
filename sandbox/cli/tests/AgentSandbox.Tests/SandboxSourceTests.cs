@@ -7,6 +7,26 @@ public sealed class SandboxSourceTests
 		SandboxSource.FromInspect("""{"workspace": "/w/app", "source_repo_dir": "/w/app/"}""")
 			.Should().Be(SandboxSource.CloneOf("/w/app"));
 
+	[Fact]
+	public void Reads_a_clone_from_the_full_output_of_sbx_0_54() =>
+		SandboxSource.FromInspect("""
+			{
+			  "id": "9d89f201-a850-4253-8558-88e95932937c",
+			  "name": "app",
+			  "agent": "claude",
+			  "kits": ["docker.io/sbx/claude@sha256:86f0", "/Users/owner/.local/share/agent-sandbox/kits/0.2.0/markeli-claude"],
+			  "state": "running",
+			  "created_version": "v0.54.0",
+			  "workspace": "/Users/owner/src/app",
+			  "source_repo_dir": "/Users/owner/src/app",
+			  "secrets": [{"name": "github", "source": "command"}],
+			  "runtime_mounts": [],
+			  "host_mounts": [{"container_target": "/run/sandbox/source", "host_path": "/Users/owner/src/app", "read_only": true}],
+			  "working_dir": "",
+			  "effective_working_dir": "/Users/owner/src/app"
+			}
+			""").Should().Be(SandboxSource.CloneOf("/Users/owner/src/app"));
+
 	[Theory]
 	[InlineData("""{"workspace": "/w/dir"}""")]
 	[InlineData("""{"workspace": "/w/dir", "source_repo_dir": null}""")]
