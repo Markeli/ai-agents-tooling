@@ -31,7 +31,12 @@ managedSettings: managed-settings.json
 # agent-sandbox schedule start markeli-reviewer
 schedule:
   every: 30
-  # One pass over the MRs that name the service account as a reviewer, in every project; GitHub support comes later
+  # One pass over GitLab (the MRs that name the service account as a reviewer, in every project), then one over GitHub
+  # (the PRs of markeli-agent and those the owner labelled agent-review, in every repository of the App's installation);
+  # GitHub runs also when GitLab failed, and the tick fails when either did
   command: >-
-    python3 /etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py run --once --publish --approve
-    --all-projects --role reviewer
+    w=/etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py;
+    python3 "$w" run --once --publish --approve --all-projects --role reviewer; gitlab=$?;
+    python3 "$w" run --once --publish --approve --all-projects --platform github --user 'markeli-reviewer[bot]'
+    --author markeli-agent --label agent-review --label-by Markeli; github=$?;
+    [ "$gitlab" -eq 0 ] && [ "$github" -eq 0 ]
