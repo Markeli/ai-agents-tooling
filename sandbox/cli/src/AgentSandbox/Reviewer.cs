@@ -1,5 +1,6 @@
 using System.Security;
 using System.Text.Json;
+using AgentSandbox.Platform;
 using AgentSandbox.Processes;
 
 namespace AgentSandbox;
@@ -49,7 +50,13 @@ internal sealed record ReviewerSettings(
 /// (docs/specs/2026-12-18-reviewer-bot.md).
 /// </summary>
 internal sealed class Reviewer(
-	IProcessRunner runner, Launcher launcher, TimeProvider time, TextWriter output, TextWriter error)
+	IProcessRunner runner,
+	ISecretStore secrets,
+	IBotSshAgent sshAgent,
+	Launcher launcher,
+	TimeProvider time,
+	TextWriter output,
+	TextWriter error)
 {
 	public const string Name = "markeli-reviewer";
 	public const string Label = "com.github.markeli.agent-sandbox.reviewer";
@@ -102,6 +109,21 @@ internal sealed class Reviewer(
 			new("gitlab", GitLabItem, Hint: Appendix),
 		];
 
+		// The old job must not tick into a sandbox that is being replaced, nor keep polling if replacing it fails; it is
+		// loaded again at the end. Only after the checks that can stop a recreate before it removes anything
+		if (options.Recreate)
+		{
+			foreach (var secret in reviewerSecrets)
+			{
+				if (!await secrets.ContainsAsync(secret.KeychainItem, cancellationToken))
+				{
+					throw new LauncherException($"keychain item {secret.KeychainItem} not found: {secret.Hint}");
+				}
+			}
+
+			await UnloadJobAsync(settings, cancellationToken);
+		}
+
 		var created = await launcher.RunAsync(
 			new LauncherOptions
 			{
@@ -133,15 +155,8 @@ internal sealed class Reviewer(
 
 	public async Task<int> StopAsync(ReviewerSettings settings, CancellationToken cancellationToken)
 	{
-		var unloaded = await runner.RunAsync(
-			new ProcessSpec("launchctl", ["bootout", $"{await GuiDomainAsync(cancellationToken)}/{Label}"]), cancellationToken);
-
-		// Without the file the job doesn't come back at the next login
-		if (File.Exists(settings.PlistFile))
-		{
-			File.Delete(settings.PlistFile);
-		}
-		await output.WriteLineAsync(unloaded.Succeeded
+		var wasLoaded = await UnloadJobAsync(settings, cancellationToken);
+		await output.WriteLineAsync(wasLoaded
 			? $"agent-sandbox: the reviewer job is stopped; the sandbox {Name} is kept"
 			: $"agent-sandbox: the reviewer job wasn't loaded; the sandbox {Name} is kept");
 		return 0;
@@ -177,11 +192,23 @@ internal sealed class Reviewer(
 	/// </summary>
 	public async Task<int> TickAsync(string directory, ReviewerSettings settings, CancellationToken cancellationToken)
 	{
-		var exitCode = await runner.RunInteractiveAsync(
-			new ProcessSpec(
-				"sbx",
-				["exec", Name, "sh", "-c", $"cd -- \"$1\" && exec python3 {Skill} run --once --publish", "sh", directory]),
-			cancellationToken);
+		int exitCode;
+		try
+		{
+			// After a restart launchd ticks before anyone runs agent-sandbox: the bot's agent, which the reviewer fetches
+			// through, may be gone while its socket file is left
+			await sshAgent.EnsureLoadedAsync(settings.Launcher.SshSocket, settings.Launcher.SshKey, cancellationToken);
+			exitCode = await runner.RunInteractiveAsync(
+				new ProcessSpec(
+					"sbx",
+					["exec", Name, "sh", "-c", $"cd -- \"$1\" && exec python3 {Skill} run --once --publish", "sh", directory]),
+				cancellationToken);
+		}
+		catch (LauncherException e)
+		{
+			await error.WriteLineAsync($"agent-sandbox: {e.Message}");
+			exitCode = e.ExitCode == 0 ? 1 : e.ExitCode;
+		}
 
 		var state = await ReadStateAsync(settings, cancellationToken);
 		var failures = exitCode == 0 ? 0 : state.Failures + 1;
@@ -232,10 +259,9 @@ internal sealed class Reviewer(
 		Directory.CreateDirectory(Path.GetDirectoryName(settings.LogFile)!);
 		await File.WriteAllTextAsync(settings.PlistFile, Plist(settings, directory), cancellationToken);
 
+		// A job loaded before keeps its old arguments until it is unloaded
+		await UnloadJobAsync(settings, cancellationToken, keepPlist: true);
 		var domain = await GuiDomainAsync(cancellationToken);
-
-		// A job loaded before keeps its old arguments until it is unloaded; not loaded is fine
-		await runner.RunAsync(new ProcessSpec("launchctl", ["bootout", $"{domain}/{Label}"]), cancellationToken);
 
 		// Right after a bootout launchd may still be tearing the old job down ("Bootstrap failed: 5: Input/output error")
 		var loaded = await runner.RunAsync(new ProcessSpec("launchctl", ["bootstrap", domain, settings.PlistFile]), cancellationToken);
@@ -251,6 +277,32 @@ internal sealed class Reviewer(
 				$"cannot load {settings.PlistFile} (launchctl bootstrap, exit {loaded.ExitCode}): "
 				+ $"{loaded.StdOut}{loaded.StdErr}".TrimEnd());
 		}
+	}
+
+	/// <summary>Unloads the job and, unless asked not to, removes its file so it doesn't come back at the next login.</summary>
+	/// <returns>Whether the job was loaded.</returns>
+	/// <exception cref="LauncherException">The job is still loaded after <c>launchctl bootout</c>.</exception>
+	private async Task<bool> UnloadJobAsync(ReviewerSettings settings, CancellationToken cancellationToken, bool keepPlist = false)
+	{
+		var job = $"{await GuiDomainAsync(cancellationToken)}/{Label}";
+		var wasLoaded = (await runner.RunAsync(new ProcessSpec("launchctl", ["print", job]), cancellationToken)).Succeeded;
+		if (wasLoaded)
+		{
+			var bootout = await runner.RunAsync(new ProcessSpec("launchctl", ["bootout", job]), cancellationToken);
+			if ((await runner.RunAsync(new ProcessSpec("launchctl", ["print", job]), cancellationToken)).Succeeded)
+			{
+				throw new LauncherException(
+					$"the reviewer job {Label} is still loaded (launchctl bootout, exit {bootout.ExitCode}): "
+					+ $"{bootout.StdOut}{bootout.StdErr}".TrimEnd());
+			}
+		}
+
+		if (!keepPlist && File.Exists(settings.PlistFile))
+		{
+			File.Delete(settings.PlistFile);
+		}
+
+		return wasLoaded;
 	}
 
 	private static string Plist(ReviewerSettings settings, string directory)

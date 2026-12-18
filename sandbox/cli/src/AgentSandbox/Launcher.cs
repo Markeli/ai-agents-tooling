@@ -39,30 +39,20 @@ internal sealed partial class Launcher(
 		await EnsureBotAgentAsync(settings, cancellationToken);
 
 		var exists = await SandboxExistsAsync(name, cancellationToken);
-		if (exists)
+		if (exists && !options.Recreate && await InspectAsync(name, cancellationToken) is var existing && existing != source)
 		{
-			var existing = await InspectAsync(name, cancellationToken);
-			if (options.Recreate)
-			{
-				await RecreateAsync(existing, name, options.Yes, cancellationToken);
-				exists = await SandboxExistsAsync(name, cancellationToken);
-			}
-			else if (existing != source)
-			{
-				throw new LauncherException(
-					$"sandbox {existing.Describe(name)}, not as asked ({source.Describe(name)}): "
-					+ "use --recreate to replace it, or --name to keep both");
-			}
+			throw new LauncherException(
+				$"sandbox {existing.Describe(name)}, not as asked ({source.Describe(name)}): "
+				+ "use --recreate to replace it, or --name to keep both");
 		}
 
-		if (!exists)
+		var bindings = settings.Secrets ?? BotSecrets;
+		var kit = string.Empty;
+		if (!exists || options.Recreate)
 		{
-			// Before the secrets: a kit that can't be written must not leave secrets bound to a sandbox that never appears
-			var kit = await settings.ResolveKit(cancellationToken);
-
-			// Sandbox-scoped secrets can exist before the sandbox; the kit's first-run approval then finds them
-			// Every item before binding any: a missing one must not leave the others bound to a sandbox that never appears
-			var bindings = settings.Secrets ?? BotSecrets;
+			// Before removing or creating anything: a kit that can't be written or a missing Keychain item must stop a
+			// recreate before it removes the sandbox, and leave no secrets bound to a sandbox that never appears
+			kit = await settings.ResolveKit(cancellationToken);
 			foreach (var secret in bindings)
 			{
 				if (!await secrets.ContainsAsync(secret.KeychainItem, cancellationToken))
@@ -71,7 +61,17 @@ internal sealed partial class Launcher(
 						$"keychain item {secret.KeychainItem} not found{(secret.Hint is { } hint ? $": {hint}" : string.Empty)}");
 				}
 			}
+		}
 
+		if (exists && options.Recreate)
+		{
+			await RecreateAsync(await InspectAsync(name, cancellationToken), name, options.Yes, cancellationToken);
+			exists = await SandboxExistsAsync(name, cancellationToken);
+		}
+
+		if (!exists)
+		{
+			// Sandbox-scoped secrets can exist before the sandbox; the kit's first-run approval then finds them
 			foreach (var secret in bindings)
 			{
 				await BindSecretAsync(name, secret, cancellationToken);

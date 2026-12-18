@@ -53,7 +53,13 @@ static Reviewer Reviewer(out ReviewerSettings settings)
 
 	var runner = new ProcessRunner();
 	return new Reviewer(
-		runner, NewLauncher(runner), TimeProvider.System, Console.Out, Console.Error);
+		runner,
+		new MacKeychainSecretStore(runner),
+		new MacBotSshAgent(runner),
+		NewLauncher(runner),
+		TimeProvider.System,
+		Console.Out,
+		Console.Error);
 }
 
 static async Task<int> AppTokenAsync(GitHubAppTokenOptions options, CancellationToken cancellationToken)

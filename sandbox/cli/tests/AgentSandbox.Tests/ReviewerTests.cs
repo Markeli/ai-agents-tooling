@@ -69,7 +69,7 @@ public sealed class ReviewerTests : IDisposable
 			"sbx secret set gitlab --sandbox markeli-reviewer --command lookup agent/reviewer-gitlab",
 			Create(Workspace),
 			$"sbx exec markeli-reviewer sh -c {Prepare} sh {Workspace}",
-			$"launchctl bootout gui/501/{Label}",
+			$"launchctl print gui/501/{Label}",
 			$"launchctl bootstrap gui/501 {Settings.PlistFile}");
 		_host.Runner.CommandLines.Should().NotContain(c => c.Contains("personal-") || c.StartsWith("sbx run"));
 		_host.Output.ToString().Should().EndWith(
@@ -151,7 +151,7 @@ public sealed class ReviewerTests : IDisposable
 	public async Task Stop_unloads_the_job_and_removes_its_file_but_keeps_the_sandbox()
 	{
 		await StartAsync(new ReviewerStartOptions());
-		_host.Runner.On($"launchctl bootout gui/501/{Label}", 0);
+		JobLoaded();
 
 		(await NewReviewer().StopAsync(Settings, TestContext.Current.CancellationToken)).Should().Be(0);
 
@@ -315,7 +315,93 @@ public sealed class ReviewerTests : IDisposable
 		_host.Output.ToString().Should().Be("agent-sandbox: the reviewer job wasn't loaded; the sandbox markeli-reviewer is kept\n");
 	}
 
+	[Fact]
+	public async Task Stop_fails_and_keeps_the_job_file_when_the_job_stays_loaded()
+	{
+		await StartAsync(new ReviewerStartOptions());
+		_host.Runner
+			.On($"launchctl print gui/501/{Label}", 0)
+			.On($"launchctl bootout gui/501/{Label}", new ProcessResult(5, StdErr: "Boot-out failed: 5: Input/output error"));
+
+		var act = () => NewReviewer().StopAsync(Settings, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			$"the reviewer job {Label} is still loaded (launchctl bootout, exit 5): Boot-out failed: 5: Input/output error");
+		File.Exists(Settings.PlistFile).Should().BeTrue();
+	}
+
+	[Fact]
+	public async Task Recreate_unloads_the_old_job_before_the_sandbox_is_replaced()
+	{
+		_host.Exists = true;
+		_host.Inspect = LauncherFixture.DirectInspect(Workspace);
+		JobLoaded();
+
+		(await StartAsync(new ReviewerStartOptions { Recreate = true })).Should().Be(0);
+
+		_host.Runner.CommandLines.Should().ContainInOrder(
+			$"launchctl bootout gui/501/{Label}",
+			"sbx rm markeli-reviewer",
+			Create(Workspace),
+			$"sbx exec markeli-reviewer sh -c {Prepare} sh {Workspace}",
+			$"launchctl bootstrap gui/501 {Settings.PlistFile}");
+	}
+
+	[Fact]
+	public async Task Recreate_with_a_missing_keychain_item_keeps_the_sandbox_and_the_job()
+	{
+		_host.Exists = true;
+		_host.Inspect = LauncherFixture.DirectInspect(Workspace);
+		_host.Secrets.Items.Remove(Reviewer.GitLabItem);
+
+		var act = () => StartAsync(new ReviewerStartOptions { Recreate = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("keychain item agent/reviewer-gitlab not found");
+		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm") || c.StartsWith("launchctl"));
+	}
+
+	[Fact]
+	public async Task Tick_restores_the_bots_ssh_agent_before_the_pass()
+	{
+		_host.Runner.On($"sbx exec markeli-reviewer sh -c {Pass} sh /dir", 0);
+
+		await TickAsync();
+
+		_host.SshAgent.Loads.Should().Equal((LauncherFixture.Socket, "/home/owner/.ssh/markeli_agent"));
+	}
+
+	[Fact]
+	public async Task Tick_counts_a_failed_ssh_agent_as_a_failed_pass_without_running_it()
+	{
+		_host.SshAgent.Failure = new LauncherException("cannot load /home/owner/.ssh/markeli_agent into the socket");
+
+		(await TickAsync()).Should().Be(1);
+
+		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx exec"));
+		_host.Error.ToString().Should().Be("agent-sandbox: cannot load /home/owner/.ssh/markeli_agent into the socket\n");
+		await StatusAsync();
+		_host.Output.ToString().Should().Contain("exit 1; failed runs in a row: 1");
+	}
+
 	public void Dispose() => Directory.Delete(_root, recursive: true);
+
+	// launchctl print answers "loaded" until a bootout
+	private void JobLoaded()
+	{
+		var loaded = true;
+		_host.Runner
+			.On($"launchctl print gui/501/{Label}", _ => new ProcessResult(loaded ? 0 : 113))
+			.On($"launchctl bootout gui/501/{Label}", _ =>
+			{
+				loaded = false;
+				return new ProcessResult(0);
+			})
+			.On($"launchctl bootstrap gui/501 {Settings.PlistFile}", _ =>
+			{
+				loaded = true;
+				return new ProcessResult(0);
+			});
+	}
 
 	private static string Create(string? workspace) =>
 		$"sbx create --pull missing --name markeli-reviewer --template {LauncherFixture.Image} claude --kit {ReviewerKit}"
@@ -330,6 +416,8 @@ public sealed class ReviewerTests : IDisposable
 	private Reviewer NewReviewer() =>
 		new(
 			_host.Runner,
+			_host.Secrets,
+			_host.SshAgent,
 			new Launcher(_host.Runner, _host.Secrets, _host.SshAgent, _host.Output, _host.Error),
 			TimeProvider.System,
 			_host.Output,

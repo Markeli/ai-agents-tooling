@@ -25,6 +25,7 @@ internal sealed class LauncherFixture
 			.OnProgram("git", spec => spec.Arguments switch
 			{
 				[.., "config", "--get", "core.worktree"] => new ProcessResult(1),
+				[.., "remote", "get-url", _] => new ProcessResult(2),
 				[.., "rev-parse", "--show-toplevel"] => new ProcessResult(
 					128, StdErr: "fatal: not a git repository (or any of the parent directories): .git\n"),
 				_ => null,

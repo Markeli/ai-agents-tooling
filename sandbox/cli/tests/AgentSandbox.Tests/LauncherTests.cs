@@ -460,6 +460,18 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
+	public async Task Recreate_checks_the_keychain_and_the_kit_before_removing_the_sandbox()
+	{
+		var fixture = new LauncherFixture { Exists = true };
+		fixture.Secrets.Items.Remove("agent/personal-gitlab");
+
+		var act = () => fixture.RunAsync(Defaults with { Recreate = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("keychain item agent/personal-gitlab not found");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm") || c.StartsWith("sbx exec app true"));
+	}
+
+	[Fact]
 	public async Task Recreate_with_yes_forces_the_removal()
 	{
 		var fixture = new LauncherFixture { Exists = true };
