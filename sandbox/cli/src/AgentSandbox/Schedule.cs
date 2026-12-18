@@ -109,7 +109,7 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 			// The sandbox writes the log: its escape sequences must not reach the owner's terminal
 			foreach (var line in File.ReadLines(log).TakeLast(10))
 			{
-				await output.WriteLineAsync($"  {string.Concat(line.Select(c => char.IsControl(c) && c != '\t' ? '?' : c))}");
+				await output.WriteLineAsync($"  {Terminal.Safe(line)}");
 			}
 		}
 

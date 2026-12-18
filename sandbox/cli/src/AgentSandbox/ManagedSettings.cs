@@ -21,8 +21,10 @@ internal static class ManagedSettings
 			cancellationToken);
 		if (!result.Succeeded)
 		{
+			// The sandbox wrote that output
 			throw new LauncherException(
-				$"cannot install the managed settings of kit {kit} in {sandbox} ({Target(kit)}): {result.StdOut}{result.StdErr}".TrimEnd());
+				$"cannot install the managed settings of kit {kit} in {sandbox} ({Target(kit)}): "
+				+ Terminal.Safe($"{result.StdOut}{result.StdErr}".TrimEnd()));
 		}
 	}
 }

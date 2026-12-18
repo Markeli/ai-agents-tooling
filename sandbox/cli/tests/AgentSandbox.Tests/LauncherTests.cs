@@ -690,14 +690,14 @@ public sealed class LauncherTests
 		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = """{"host_mounts": []}""" };
 		fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev"), "{}");
 		fixture.Runner.OnProgram("sbx", spec => spec.Arguments is ["exec", "rev", "sh", "-c", var script, ..] && script.Contains("install")
-			? new ProcessResult(1, StdErr: "sudo: a password is required")
+			? new ProcessResult(1, StdErr: "sudo: a password is required\u001b]0;x\u0007")
 			: null);
 
 		var act = () => fixture.RunAsync(new LauncherOptions { Kit = "rev-kit", NoWorkspace = true });
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			"cannot install the managed settings of kit rev-kit in rev (/etc/claude-code/managed-settings.d/50-rev-kit.json): "
-			+ "sudo: a password is required");
+			+ "sudo: a password is required?]0;x?");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx run"));
 	}
 
