@@ -453,6 +453,7 @@ public sealed class LauncherTests
 			"sbx exec app true",
 			"git -C /work/app fetch sandbox-app --quiet",
 			"git -C /work/app rev-list --max-count=1 --remotes=sandbox-app --not --remotes=origin",
+			"sbx stop app",
 			"sbx rm app",
 			"sbx ls",
 			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app");
@@ -469,6 +470,18 @@ public sealed class LauncherTests
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("keychain item agent/personal-gitlab not found");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm") || c.StartsWith("sbx exec app true"));
+	}
+
+	[Fact]
+	public async Task Recreate_keeps_a_sandbox_that_cannot_be_stopped()
+	{
+		var fixture = new LauncherFixture { Exists = true };
+		fixture.Runner.On("sbx stop app", 1);
+
+		var act = () => fixture.RunAsync(Defaults with { Recreate = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("cannot stop app before removing it; nothing was removed");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm"));
 	}
 
 	[Fact]

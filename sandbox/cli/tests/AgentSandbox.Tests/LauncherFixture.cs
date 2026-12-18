@@ -46,6 +46,7 @@ internal sealed class LauncherFixture
 				"VERSION=1.0.1\nTREE=abc\nREVISION=0123456789abcdef0123456789abcdef01234567\n")
 			.On($"sbx run --name {Name}", 0)
 			.On($"sbx exec {Name} true", 0)
+			.On($"sbx stop {Name}", 0)
 			.On($"git -C {Repo} fetch sandbox-{Name} --quiet", 0)
 			.On($"git -C {Repo} rev-list --max-count=1 --remotes=sandbox-{Name} --not --remotes=origin", 0)
 			.On($"sbx rm {Name}", RemoveSandbox)

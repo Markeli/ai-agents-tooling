@@ -33,6 +33,30 @@ public sealed class SandboxSourceTests
 	public void Only_a_workspace_is_a_direct_mount(string json) =>
 		SandboxSource.FromInspect(json).Should().Be(SandboxSource.Direct("/w/dir"));
 
+	[Fact]
+	public void Reads_a_sandbox_without_a_workspace_from_the_full_output_of_sbx_0_56() =>
+		SandboxSource.FromInspect("""
+			{
+			  "id": "e7de6492-ae8e-4f89-b99b-e20af6a5aef8",
+			  "name": "tmp",
+			  "agent": "claude",
+			  "kits": ["docker.io/sbx/claude@sha256:aab6"],
+			  "state": "running",
+			  "created_version": "v0.56.0",
+			  "secrets": [],
+			  "runtime_mounts": [],
+			  "host_mounts": [
+			    {
+			      "container_target": "/home/agent/.claude/skills",
+			      "host_path": "/Users/owner/Library/Application Support/com.docker.sandboxes/sandboxes/agent-skills",
+			      "read_only": true
+			    }
+			  ],
+			  "working_dir": "",
+			  "effective_working_dir": "/home/agent/workspace"
+			}
+			""").Should().Be(SandboxSource.None);
+
 	[Theory]
 	[InlineData("""{"host_mounts": []}""")]
 	[InlineData("""{"workspace": null, "host_mounts": []}""")]

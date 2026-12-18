@@ -246,6 +246,13 @@ internal sealed partial class Launcher(
 			await CheckNotACloneAsync(existing.Path, name, cancellationToken);
 		}
 
+		// sbx 0.56 refuses to remove a running sandbox without --force, and the checks above start it
+		var stop = await runner.RunAsync(Sbx("stop", name) with { StdErr = OutputMode.Inherit }, cancellationToken);
+		if (!stop.Succeeded)
+		{
+			throw new LauncherException($"cannot stop {name} before removing it; nothing was removed");
+		}
+
 		await RunInteractiveOrExitAsync(yes ? Sbx("rm", "--force", name) : Sbx("rm", name), cancellationToken);
 	}
 

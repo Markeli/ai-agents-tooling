@@ -509,7 +509,8 @@ local `make load` build reports `0.0.0+local`. To recreate on a specific release
 `--recreate` refuses to remove a clone-mode sandbox whose clone has commits not pushed to `origin`, checked via the
 `sandbox-<name>` git remote that clone mode adds to the host repo (no access into the sandbox itself is needed).
 That remote (and its git-daemon) only exists while the sandbox is running, so `--recreate` starts a stopped
-sandbox itself before checking — no need to `sbx exec <name> true` it awake first. The check **cannot** detect
+sandbox itself before checking — no need to `sbx exec <name> true` it awake first — and stops it again before
+`sbx rm`, which refuses a running sandbox since sbx 0.56. The check **cannot** detect
 uncommitted or staged-but-not-committed changes in the sandbox's working tree — the git-daemon that serves
 `sandbox-<name>` only exposes refs, not working-tree state — so push or otherwise save anything you care about
 before recreating, even when `--recreate` doesn't object.

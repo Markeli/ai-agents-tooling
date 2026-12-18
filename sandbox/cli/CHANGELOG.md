@@ -46,6 +46,11 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 - A path that git can't read (missing directory) still ends with git's message and exit code; a path outside any
   repository no longer does.
 
+### Fixed
+
+- `--recreate` without `--yes` failed with sbx 0.56, whose `sbx rm` refuses a running sandbox: the unpushed-commits
+  check starts it, so the launcher now runs `sbx stop` before `sbx rm`.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
