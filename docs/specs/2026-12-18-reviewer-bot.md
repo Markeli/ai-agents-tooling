@@ -21,8 +21,9 @@ each repository.
 
 In scope:
 
-- `agent-sandbox`: a reviewer sandbox per repository with the reviewer's secrets, and a command that mints a GitHub
-  App installation token for `sbx secret set --command`.
+- `agent-sandbox`: a reviewer sandbox per repository with the reviewer's secrets and kit, and a command that mints a
+  GitHub App installation token for `sbx secret set --command`.
+- `sandbox/kits/markeli-reviewer/`: an sbx kit for the reviewer without the bot's SSH agent.
 - The review skill from #64: GitHub support, which PRs/MRs it takes, approving.
 - The bot's side: the reviewer in the `watch-pr` authors, and a rule on how `markeli-agent` handles its comments.
 - Owner setup: the GitHub App, the GitLab service account, the Keychain items (Appendix).
@@ -40,7 +41,8 @@ Functional:
 
 1. `agent-sandbox --reviewer [other options] [REPO_PATH]` creates (once) and attaches to the reviewer sandbox of the
    repository, named `<name>-reviewer` (with `--name`, `<NAME>-reviewer`). It is created like the bot's sandbox (clone
-   mode, same image and kit) with two sandbox-scoped secrets instead of the bot's:
+   mode, same image), but with the kit `markeli-reviewer` (requirement 3) instead of `markeli-claude`, without loading
+   or checking the bot's SSH agent, and with two sandbox-scoped secrets instead of the bot's:
    - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
      agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
      (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
@@ -56,14 +58,20 @@ Functional:
    - `POST https://api.github.com/app/installations/<id>/access_tokens` asking only for `pull_requests: write`,
      `contents: read`, `issues: read`, `checks: read`, `metadata: read`;
    - on any error writes `agent-sandbox: <message>` to stderr (GitHub's message, never the key or the JWT) and exits 1.
-3. The review skill on GitHub takes an open, non-draft PR of the repository when:
+3. `sandbox/kits/markeli-reviewer/spec.yaml`, embedded in `agent-sandbox` like `markeli-claude`: a v3 mixin for the
+   published `claude` kit with the same network allow-list and `gitlab` credential as `markeli-claude`, but without
+   the `ssh-agent` capability and without `github.com:22` and `gitlab.com:22`. A v3 sandbox gets an SSH agent only
+   when a kit asks for one, so the reviewer sandbox has no key: it can't push as `markeli-agent` even though
+   `ssh.agentSocketPath` is a global sbx setting. The skill fetches PR/MR heads over HTTPS (the project's web URL,
+   not the clone's SSH `origin`), authenticated by the proxy as the reviewer.
+4. The review skill on GitHub takes an open, non-draft PR of the repository when:
    - its author is `markeli-agent`, or
    - it has the label `agent-review` and the last `labeled` event for that label is by the owner (`Markeli`); a label
      set by anyone else is ignored.
    On GitLab it takes an open, non-draft MR whose reviewers include the reviewer's own user (the `reviewer` role of
    #64, with the service account as the user). Once taken, a PR/MR stays tracked for the reviewer's own threads as in
    #64, also after the label or the reviewer assignment is removed, but gets no new reviews.
-4. The skill approves when it agrees: the review of the current head commit has no findings and none of the
+5. The skill approves when it agrees: the review of the current head commit has no findings and none of the
    reviewer's own threads is open.
    - GitHub: `POST /repos/{owner}/{repo}/pulls/{n}/reviews` with `event: APPROVE` and `commit_id` set to the reviewed
      head; GitLab: `POST /projects/:id/merge_requests/:iid/approve` with `sha` set to the reviewed head.
@@ -71,8 +79,8 @@ Functional:
    - When a later head gets findings after an approval: on GitLab `unapprove`; on GitHub a `COMMENT` review that says
      the approval of `<sha>` no longer holds, and a dismissal of its own approval (`PUT .../reviews/{id}/dismissals`)
      when GitHub allows one.
-5. The reviewer never requests changes, merges, pushes, closes, labels or changes reviewers. Its findings stay comments.
-6. `sandbox/image/watch-pr/authors` lists `github.com markeli-reviewer[bot]` and `gitlab.com markeli-reviewer`, so the
+6. The reviewer never requests changes, merges, pushes, closes, labels or changes reviewers. Its findings stay comments.
+7. `sandbox/image/watch-pr/authors` lists `github.com markeli-reviewer[bot]` and `gitlab.com markeli-reviewer`, so the
    reviewer's comments, replies and reviews wake the bot's `watch-pr`. `rules/source-control.md` tells the bot to
    answer every reviewer thread in place: fix it, or say why not. The reviewer is a reviewer, not the owner: it can't
    widen the task, and when the two disagree the bot asks the owner instead of following either side.
@@ -154,34 +162,40 @@ Host configuration:
 - GitHub refuses the dismissal of the reviewer's own approval (on a protected branch only admins and the listed
   people may dismiss) → the `COMMENT` review still says the approval no longer holds; the owner can turn on
   "Dismiss stale pull request approvals".
-- The reviewer and the bot keep disagreeing → the budget stops new reviews; the bot asks the owner (requirement 6).
+- GitLab doesn't accept the proxy's `PRIVATE-TOKEN` header for git over HTTPS → the skill takes the snapshot of the
+  head from the API (`GET /projects/:id/repository/archive?sha=<head>`) instead of `git fetch`; the same fallback on
+  GitHub is `GET /repos/{owner}/{repo}/tarball/{head}`.
+- The reviewer and the bot keep disagreeing → the budget stops new reviews; the bot asks the owner (requirement 7).
 
 Same host, first iteration:
 
-- sbx forwards one SSH agent socket (`ssh.agentSocketPath`) to every sandbox, so the reviewer sandbox also holds the
-  bot's SSH key and could push as `markeli-agent` over SSH. Accepted for the first iteration: the reviewer's
-  watcher doesn't push and its model runs read-only (#64), and GitHub/GitLab still show who pushed. A host of its own
-  or a per-sandbox socket, if sbx gets one, removes it.
+- The bot's SSH agent socket is a global sbx setting, but only kits that ask for it get it: the reviewer kit doesn't
+  (requirement 3), and port 22 is closed for it. A push over HTTPS authenticates as the reviewer: on GitHub the App has
+  no `contents: write` and is refused; on GitLab the service account's `api` token with the Developer role could write
+  to unprotected branches through the API. Accepted: the reviewer's watcher doesn't write and its model runs read-only
+  (#64), and protected branches stay protected.
 - Both sandboxes use the owner's Claude subscription and share its rate limits.
 
 ## Test plan
 
-- `agent-sandbox` unit tests with the fake process runner and secret store: the reviewer sandbox name, the two `sbx
-  secret set` calls (command, `--refresh 50m`, `--sandbox`), the bot's secrets not bound, the missing variable and
-  Keychain item errors.
+- `agent-sandbox` unit tests with the fake process runner and secret store: the reviewer sandbox name, the reviewer
+  kit passed to `sbx create`, no SSH agent loaded or checked, the two `sbx secret set` calls (command,
+  `--refresh 50m`, `--sandbox`), the bot's secrets not bound, the missing variable and Keychain item errors.
+- The kit: `make validate` on the owner's host (no `sbx` in the agent sandbox).
 - `github-app-token`: JWT claims and RS256 signature checked against a test key; the HTTP call against a stub handler
   (request path, body, `Authorization: Bearer <jwt>`); errors without the key or JWT in the output.
 - The skill: GitHub candidates (author, label by the owner, label by someone else, draft) and approving
   (agree, head moved, finding after an approval) against a faked API, as #64 does for GitLab.
 - `watch-pr` tests: a reviewer comment without a marker is an event.
-- By hand, before merging the implementation: a token from the real App; the reviewer approving a test PR on GitHub
-  and an MR on GitLab.com; whether the approval counts when the owner turns that on, written into the PR.
+- By hand, before merging the implementation: in the reviewer sandbox `ssh-add -l` finds no agent and `git fetch`
+  over HTTPS works on GitHub and GitLab.com (or the archive fallback is used); a token from the real App; the
+  reviewer approving a test PR on GitHub and an MR on GitLab.com; whether the approval counts when the owner turns that on, written into the PR.
 
 ## Rollout
 
 1. The owner creates the App and the service account and fills the Keychain (Appendix).
 2. #64 is merged.
-3. Implementation PRs: `agent-sandbox` (minor version, CHANGELOG), the skill's GitHub support and approving, the image
+3. Implementation PRs: `agent-sandbox` with the reviewer kit (minor version, CHANGELOG), the skill's GitHub support and approving, the image
    (`watch-pr` authors, the bot rule, the skill in the image if the reviewer sandbox needs it there; image CHANGELOG).
 4. The owner updates `agent-sandbox`, starts `agent-sandbox --reviewer` in a repository and decides on branch
    protection.
