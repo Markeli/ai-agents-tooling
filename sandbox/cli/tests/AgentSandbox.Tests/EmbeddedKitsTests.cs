@@ -129,4 +129,152 @@ public sealed class EmbeddedKitsTests : IDisposable
 
 	private static string RepositoryKits([CallerFilePath] string thisFile = "") =>
 		Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "..", "kits"));
+
+	[Fact]
+	public async Task Every_embedded_kit_has_a_valid_profile()
+	{
+		foreach (var kit in EmbeddedKits.Names)
+		{
+			(await EmbeddedKits.LoadAsync(kit, null, TestContext.Current.CancellationToken)).Name.Should().Be(kit);
+		}
+	}
+
+	[Fact]
+	public async Task The_reviewer_kit_names_its_app_its_deny_rules_and_its_schedule()
+	{
+		var kit = await EmbeddedKits.LoadAsync("markeli-reviewer-claude", null, TestContext.Current.CancellationToken);
+
+		kit.Profile.Name.Should().Be("markeli-reviewer");
+		kit.Profile.Secrets.Select(s => (s.Service, s.Type)).Should().Equal(("github", KitSecretType.GitHubApp), ("gitlab", KitSecretType.Keychain));
+		kit.ManagedSettings.Should().Contain("Bash(git push*)").And.Contain("Bash(git * commit*)");
+		kit.Profile.Schedule!.Every.Should().Be(30);
+	}
+
+	[Fact]
+	public async Task Reads_a_profile_from_a_kit_directory()
+	{
+		var directory = Path.Combine(_dataDirectory, "my-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "agent-sandbox.yaml"), "secrets: []\n", TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), "capabilities: []\n", TestContext.Current.CancellationToken);
+
+		(await EmbeddedKits.LoadAsync("my-kit", directory, TestContext.Current.CancellationToken)).Profile.Secrets.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("secrets: []\nextra: 1\n", "is invalid")]
+	[InlineData("secrets: [{service: github, type: github-app, item: i, prompt: p}]\n", "needs an app")]
+	[InlineData("secrets: []\nschedule: {every: 0, command: x}\n", "schedule.every must be a positive number")]
+	[InlineData("secrets: []\nmanagedSettings: ../x.json\n", "must be a path inside the kit")]
+	[InlineData("secrets: []\nmanagedSettings: missing.json\n", "has no missing.json")]
+	[InlineData("secrets: [\n", "is invalid")]
+	[InlineData("secrets: [{service: gitlab, type: vault, item: i, prompt: p}]\n", "is invalid")]
+	public async Task Refuses_an_invalid_profile(string yaml, string message)
+	{
+		var act = () => LoadAsync(yaml, Spec("gitlab", optional: true));
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Contain(message);
+	}
+
+	[Fact]
+	public async Task Reads_numbers_and_folded_text_from_yaml()
+	{
+		var kit = await LoadAsync(
+			"secrets:\n  - service: gitlab\n    type: keychain\n    item: agent/x\n    prompt: >-\n      one\n      two\nschedule:\n  every: 30\n  command: make check\n",
+			Spec("gitlab", optional: true));
+
+		kit.Profile.Secrets.Single().Prompt.Should().Be("one two");
+		kit.Profile.Schedule.Should().Be(new KitSchedule(30, "make check"));
+	}
+
+	[Fact]
+	public async Task Refuses_a_secret_sbx_would_never_inject()
+	{
+		var act = () => LoadAsync("secrets: [{service: vault, type: keychain, item: i, prompt: p}]\n", Spec("gitlab", optional: true));
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"kit bad-kit: agent-sandbox.yaml sets up a vault secret, but spec.yaml declares no credential for it and it isn't "
+			+ "one of sbx's own services, so sbx would never use it");
+	}
+
+	[Fact]
+	public async Task Accepts_a_secret_for_one_of_sbxs_own_services()
+	{
+		var kit = await LoadAsync("secrets: [{service: github, type: keychain, item: i, prompt: p}]\n", "capabilities: []\n");
+
+		kit.Profile.Secrets.Single().Service.Should().Be("github");
+	}
+
+	[Fact]
+	public async Task Refuses_a_required_credential_the_profile_does_not_set_up()
+	{
+		var act = () => LoadAsync("secrets: []\n", Spec("gitlab", optional: false));
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"kit bad-kit: spec.yaml requires the credential gitlab, which agent-sandbox.yaml doesn't set up");
+	}
+
+	[Fact]
+	public async Task Lets_an_optional_credential_go_without_a_secret()
+	{
+		(await LoadAsync("secrets: []\n", Spec("gitlab", optional: true))).Profile.Secrets.Should().BeEmpty();
+	}
+
+	[Fact]
+	public async Task Takes_a_kit_without_a_profile_as_a_plain_sbx_kit()
+	{
+		var directory = Path.Combine(_dataDirectory, "plain-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), Spec("gitlab", optional: true), TestContext.Current.CancellationToken);
+
+		var kit = await EmbeddedKits.LoadAsync("plain-kit", directory, TestContext.Current.CancellationToken);
+
+		kit.Profile.Should().BeEquivalentTo(new KitProfile([]));
+		kit.ManagedSettings.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Refuses_a_kit_without_a_profile_whose_spec_requires_a_credential()
+	{
+		var directory = Path.Combine(_dataDirectory, "plain-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), Spec("gitlab", optional: false), TestContext.Current.CancellationToken);
+
+		var act = () => EmbeddedKits.LoadAsync("plain-kit", directory, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"kit plain-kit: spec.yaml requires the credential gitlab, which agent-sandbox.yaml doesn't set up");
+	}
+
+	[Fact]
+	public async Task Refuses_a_kit_directory_without_a_spec()
+	{
+		var directory = Path.Combine(_dataDirectory, "empty-kit");
+		Directory.CreateDirectory(directory);
+
+		var act = () => EmbeddedKits.LoadAsync("empty-kit", directory, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("kit empty-kit has no spec.yaml");
+	}
+
+	[Fact]
+	public async Task Names_the_kits_it_has_for_an_unknown_one()
+	{
+		var act = () => EmbeddedKits.LoadAsync("no-such-kit", null, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("no kit named 'no-such-kit'; the tool has: ");
+	}
+
+	private static string Spec(string service, bool optional) =>
+		$"capabilities:\n  - type: com.docker.sandbox/credential@1\n    optional: {(optional ? "true" : "false")}\n"
+		+ $"    config:\n      service: {service}\n";
+
+	private async Task<ResolvedKit> LoadAsync(string profile, string spec)
+	{
+		var directory = Path.Combine(_dataDirectory, "bad-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "agent-sandbox.yaml"), profile, TestContext.Current.CancellationToken);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), spec, TestContext.Current.CancellationToken);
+		return await EmbeddedKits.LoadAsync("bad-kit", directory, TestContext.Current.CancellationToken);
+	}
 }

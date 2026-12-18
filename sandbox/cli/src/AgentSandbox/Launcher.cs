@@ -5,11 +5,17 @@ using AgentSandbox.Processes;
 namespace AgentSandbox;
 
 /// <summary>
-/// Creates (once) and attaches to a sandbox for a repository (clone mode) or a directory (direct mode), running Claude
-/// Code as markeli-agent.
+/// Creates (once) and attaches to a sandbox from a kit for a repository (clone mode), a directory (direct mode) or
+/// nothing; the kit's profile names its secrets, which are set up while the sandbox is created, and its managed settings.
 /// </summary>
 internal sealed partial class Launcher(
-	IProcessRunner runner, ISecretStore secrets, IBotSshAgent sshAgent, TextWriter output, TextWriter error)
+	IProcessRunner runner,
+	ISecretStore secrets,
+	IBotSshAgent sshAgent,
+	KitSetup setup,
+	Schedule schedule,
+	TextWriter output,
+	TextWriter error)
 {
 	// The built-in agent name sbx resolves to its published v3 kit; the embedded kit is a mixin for it
 	private const string Agent = "claude";
@@ -18,16 +24,13 @@ internal sealed partial class Launcher(
 	// fsmonitor command it may have set there
 	private static readonly string[] GitInSandboxDirectory = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
-	private static readonly (string Service, string KeychainItem)[] Secrets =
-	[
-		("github", "agent/personal-github"),
-		("gitlab", "agent/personal-gitlab"),
-	];
-
 	public async Task<int> RunAsync(LauncherOptions options, LauncherSettings settings, CancellationToken cancellationToken)
 	{
-		var source = await ResolveSourceAsync(options, cancellationToken);
-		var name = options.Name ?? DeriveName(source.Path);
+		var kit = await settings.LoadKit(options.Kit ?? EmbeddedKits.Default, cancellationToken);
+		var source = await ResolveSourceAsync(WithKitWorkspace(options, kit.Profile), cancellationToken);
+		var name = options.Name
+			?? kit.Profile.Name
+			?? (source.IsNone ? throw new LauncherException("a sandbox without a workspace needs a --name") : DeriveName(source.Path));
 		if (!ValidName().IsMatch(name))
 		{
 			throw new LauncherException(
@@ -37,37 +40,68 @@ internal sealed partial class Launcher(
 		await EnsureBotAgentAsync(settings, cancellationToken);
 
 		var exists = await SandboxExistsAsync(name, cancellationToken);
-		if (exists)
+		if (exists && !options.Recreate)
 		{
-			var existing = await InspectAsync(name, cancellationToken);
-			if (options.Recreate)
-			{
-				await RecreateAsync(existing, name, options.Yes, cancellationToken);
-				exists = await SandboxExistsAsync(name, cancellationToken);
-			}
-			else if (existing != source)
+			var (existing, existingKit) = await InspectAsync(name, cancellationToken);
+			if (existing != source)
 			{
 				throw new LauncherException(
 					$"sandbox {existing.Describe(name)}, not as asked ({source.Describe(name)}): "
 					+ "use --recreate to replace it, or --name to keep both");
 			}
+
+			// Its kit fixed its network, credentials and SSH agent at sbx create: another kit's settings on top would mix two
+			if (existingKit != kit.Name)
+			{
+				throw new LauncherException(
+					$"sandbox {name} was created from kit {existingKit ?? "(none of agent-sandbox's)"}, not {kit.Name}: "
+					+ "use --recreate to replace it, or --name to keep both");
+			}
+		}
+
+		IReadOnlyList<SecretBinding> bindings = [];
+		var kitDirectory = string.Empty;
+		var scheduled = false;
+		if (!exists || options.Recreate)
+		{
+			// Before removing or creating anything: a kit that can't be written or a secret that isn't set up must stop a
+			// recreate before it removes the sandbox, and leave no secrets bound to a sandbox that never appears
+			kitDirectory = await settings.ResolveKit(kit.Name, cancellationToken);
+			bindings = await setup.EnsureAsync(kit, settings.ToolPath, settings.GitHubAppsFile, cancellationToken);
+		}
+
+		if (exists && options.Recreate)
+		{
+			// A scheduled run must not reach the new sandbox before its managed settings are in, nor go on if this fails
+			scheduled = await schedule.UnloadAsync(name, settings.Schedule, cancellationToken);
+			await RecreateAsync((await InspectAsync(name, cancellationToken)).Source, name, options.Yes, cancellationToken);
+			exists = await SandboxExistsAsync(name, cancellationToken);
 		}
 
 		if (!exists)
 		{
-			// Before the secrets: a kit that can't be written must not leave secrets bound to a sandbox that never appears
-			var kit = await settings.ResolveKit(cancellationToken);
-
 			// Sandbox-scoped secrets can exist before the sandbox; the kit's first-run approval then finds them
-			foreach (var (service, item) in Secrets)
+			foreach (var secret in bindings)
 			{
-				await BindSecretAsync(name, service, item, cancellationToken);
+				await BindSecretAsync(name, secret, cancellationToken);
 			}
 
 			string[] create = ["create", .. source.IsClone ? ["--clone"] : Array.Empty<string>(), "--pull",
-				options.ForcePull ? "always" : "missing", "--name", name, "--template", settings.Image, Agent, "--kit", kit,
-				source.Path];
+				options.ForcePull ? "always" : "missing", "--name", name, "--template", settings.Image, Agent, "--kit",
+				kitDirectory, .. source.IsNone ? Array.Empty<string>() : [source.Path]];
 			await RunInteractiveOrExitAsync(Sbx(create), cancellationToken);
+		}
+
+		// On every run, not only at creation: a sandbox whose install failed, or whose file is gone, gets it back before
+		// anyone attaches or a schedule resumes
+		if (kit.ManagedSettings is { } managed)
+		{
+			await ManagedSettings.InstallAsync(runner, name, kit.Name, managed, cancellationToken);
+		}
+
+		if (scheduled)
+		{
+			await schedule.ResumeAsync(name, settings.Schedule, cancellationToken);
 		}
 
 		await PrintImageAsync(name, cancellationToken);
@@ -84,6 +118,27 @@ internal sealed partial class Launcher(
 		return await runner.RunInteractiveAsync(Sbx(run), cancellationToken);
 	}
 
+	// Without a path, a kit with a workspace of its own mounts that directory directly, made if needed; any other uses the
+	// current directory
+	private static LauncherOptions WithKitWorkspace(LauncherOptions options, KitProfile profile)
+	{
+		if (options.Path is not null || options.NoWorkspace)
+		{
+			return options;
+		}
+
+		if (profile.Workspace is not { } workspace)
+		{
+			return options with { Path = "." };
+		}
+
+		var path = workspace.StartsWith("~/", StringComparison.Ordinal)
+			? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), workspace[2..])
+			: workspace;
+		Directory.CreateDirectory(path);
+		return options with { Path = path, Direct = true };
+	}
+
 	/// <summary>The directory name, lowercased, with dots and underscores turned into hyphens.</summary>
 	internal static string DeriveName(string path) =>
 		Path.GetFileName(path.TrimEnd('/', '\\')).ToLowerInvariant().Replace('.', '-').Replace('_', '-');
@@ -92,14 +147,19 @@ internal sealed partial class Launcher(
 	// (docs/specs/2026-10-16-sandbox-direct-mode.md)
 	private async Task<SandboxSource> ResolveSourceAsync(LauncherOptions options, CancellationToken cancellationToken)
 	{
+		if (options.NoWorkspace)
+		{
+			return SandboxSource.None;
+		}
+
 		if (options.DirectRepo)
 		{
-			return SandboxSource.Direct(await ResolveDirectoryAsync(options.Path, cancellationToken));
+			return SandboxSource.Direct(await ResolveDirectoryAsync(options.Path!, cancellationToken));
 		}
 
 		// git's messages are translated: the C locale keeps "not a git repository" recognisable
 		var result = await runner.RunAsync(
-			new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path, "rev-parse", "--show-toplevel"])
+			new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path!, "rev-parse", "--show-toplevel"])
 			{
 				Environment = new Dictionary<string, string> { ["LC_ALL"] = "C" },
 			},
@@ -107,7 +167,7 @@ internal sealed partial class Launcher(
 		if (result.Succeeded && options.Direct)
 		{
 			throw new LauncherException(
-				$"{options.Path} is in the git repository {result.StdOut.TrimEnd('\r', '\n')}: mounted directly, the sandbox "
+				$"{options.Path!} is in the git repository {result.StdOut.TrimEnd('\r', '\n')}: mounted directly, the sandbox "
 				+ "can write its .git, which git on the Mac then runs (hooks, core.fsmonitor); use clone mode, or "
 				+ "--direct-repo to mount it anyway");
 		}
@@ -117,9 +177,9 @@ internal sealed partial class Launcher(
 			// A directly mounted .git can set core.worktree and so name any directory as the top level: such a repository
 			// isn't cloned, nor is one whose top level doesn't contain the path
 			var top = result.StdOut.TrimEnd('\r', '\n');
-			var directory = await ResolveDirectoryAsync(options.Path, cancellationToken);
+			var directory = await ResolveDirectoryAsync(options.Path!, cancellationToken);
 			var worktree = await runner.RunAsync(
-				new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path, "config", "--get", "core.worktree"]),
+				new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path!, "config", "--get", "core.worktree"]),
 				cancellationToken);
 			if (worktree.ExitCode != 1
 				|| (directory != top && !directory.StartsWith(Path.TrimEndingDirectorySeparator(top) + "/", StringComparison.Ordinal)))
@@ -139,7 +199,7 @@ internal sealed partial class Launcher(
 			throw LauncherException.ExitWith(result.ExitCode);
 		}
 
-		var path = await ResolveDirectoryAsync(options.Path, cancellationToken);
+		var path = await ResolveDirectoryAsync(options.Path!, cancellationToken);
 		if (!options.Direct)
 		{
 			await error.WriteLineAsync($"agent-sandbox: {path} is not in a git repository, mounting it directly (--direct)");
@@ -149,7 +209,7 @@ internal sealed partial class Launcher(
 	}
 
 	// Symlinks resolved, as git rev-parse resolves them in clone mode: /tmp/x and /private/tmp/x on macOS are one sandbox
-	private async Task<string> ResolveDirectoryAsync(string path, CancellationToken cancellationToken)
+	internal async Task<string> ResolveDirectoryAsync(string path, CancellationToken cancellationToken)
 	{
 		var result = await runner.RunAsync(new ProcessSpec("sh", ["-c", "cd -- \"$1\" && pwd -P", "sh", path]), cancellationToken);
 		if (!result.Succeeded)
@@ -162,13 +222,14 @@ internal sealed partial class Launcher(
 	}
 
 	// What the sandbox was made from is read from sbx, never assumed from the current command line
-	private async Task<SandboxSource> InspectAsync(string name, CancellationToken cancellationToken)
+	private async Task<(SandboxSource Source, string? Kit)> InspectAsync(string name, CancellationToken cancellationToken)
 	{
 		var result = await runner.RunAsync(Sbx("inspect", name, "--json"), cancellationToken);
-		return (result.Succeeded ? SandboxSource.FromInspect(result.StdOut) : null)
+		var source = (result.Succeeded ? SandboxSource.FromInspect(result.StdOut) : null)
 			?? throw new LauncherException(
 				$"cannot tell whether sandbox {name} is a clone or a directory (sbx inspect {name} --json, exit "
 				+ $"{result.ExitCode}); nothing was changed");
+		return (source, SandboxInspect.Kit(result.StdOut));
 	}
 
 	private async Task EnsureBotAgentAsync(LauncherSettings settings, CancellationToken cancellationToken)
@@ -191,20 +252,18 @@ internal sealed partial class Launcher(
 		}
 	}
 
-	private async Task BindSecretAsync(string name, string service, string item, CancellationToken cancellationToken)
+	private async Task BindSecretAsync(string name, SecretBinding secret, CancellationToken cancellationToken)
 	{
-		if (!await secrets.ContainsAsync(item, cancellationToken))
-		{
-			throw new LauncherException($"keychain item {item} not found");
-		}
+		string[] arguments = ["secret", "set", secret.Service, "--sandbox", name, "--command",
+			secret.Command ?? secrets.LookupCommand(secret.KeychainItem),
+			.. secret.Refresh is { } refresh ? ["--refresh", refresh] : Array.Empty<string>()];
 
 		// sbx reports success on stderr with colour codes that come out garbled when stdout isn't a terminal: show it only on failure
-		var result = await runner.RunAsync(
-			Sbx("secret", "set", service, "--sandbox", name, "--command", secrets.LookupCommand(item)),
-			cancellationToken);
+		var result = await runner.RunAsync(Sbx(arguments), cancellationToken);
 		if (!result.Succeeded)
 		{
-			throw new LauncherException($"cannot set secret {service} for {name}: {result.StdOut}{result.StdErr}".TrimEnd());
+			throw new LauncherException(
+				$"cannot set secret {secret.Service} for {name}: {result.StdOut}{result.StdErr}".TrimEnd());
 		}
 	}
 
@@ -225,9 +284,16 @@ internal sealed partial class Launcher(
 		{
 			await CheckPushedAsync(existing.Path, name, cancellationToken);
 		}
-		else
+		else if (!existing.IsNone)
 		{
 			await CheckNotACloneAsync(existing.Path, name, cancellationToken);
+		}
+
+		// sbx 0.56 refuses to remove a running sandbox without --force, and the checks above start it
+		var stop = await runner.RunAsync(Sbx("stop", name) with { StdErr = OutputMode.Inherit }, cancellationToken);
+		if (!stop.Succeeded)
+		{
+			throw new LauncherException($"cannot stop {name} before removing it; nothing was removed");
 		}
 
 		await RunInteractiveOrExitAsync(yes ? Sbx("rm", "--force", name) : Sbx("rm", name), cancellationToken);

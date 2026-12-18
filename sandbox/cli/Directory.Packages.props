@@ -4,6 +4,8 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<PackageVersion Include="System.CommandLine" Version="3.0.0" />
+		<!-- Kit files (agent-sandbox.yaml, spec.yaml); Curiosus.Configuration.YML is an app configuration provider (ADR 0007) -->
+		<PackageVersion Include="YamlDotNet" Version="16.3.0" />
 	</ItemGroup>
 	<ItemGroup Label="Tests">
 		<!-- 8.x is licensed for non-commercial use only; renovate.json keeps it below 8 -->

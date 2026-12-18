@@ -17,7 +17,8 @@ sandbox/
 │   ├── CLAUDE.md           managed instructions of Claude Code: only `@AGENTS.md`
 │   ├── rules/              topic rules the entry point tells the bot to read on demand
 │   └── templates/          spec and ADR templates (/etc/claude-code/templates)
-├── kits/markeli-claude/    v3 mixin for sbx's claude kit: network rules, bot ssh-agent, Plannotator port, gitlab credential
+├── kits/markeli-agent-claude/    v3 mixin for sbx's claude kit: network rules, bot ssh-agent, Plannotator port, gitlab credential
+├── kits/markeli-reviewer-claude/ the reviewer's mixin: the same without the Plannotator port
 └── cli/                    agent-sandbox launcher: a .NET global tool (Cake build) with the kits embedded, plus
                             mcp setup for host MCP servers (scripts from plugins/mcp-servers embedded)
     └── CHANGELOG.md        launcher version and release notes, kit changes included
@@ -204,7 +205,7 @@ Claude Code is logged in with. It stays off when `CLAUDE_CODE_DISABLE_NONESSENTI
    The two `http` rules let every sandbox read any website (docs, blogs) without an approval, while other methods
    to hosts outside the allow-list stay blocked. Keep the port in the resource: a bare `**` also matches
    `github.com:22`/`gitlab.com:22`, and since SSH can't be inspected at L7 the proxy then drops it
-   (`sbx policy log`: `l7 enforcement unavailable`). The rules can't live in `kits/markeli-claude/spec.yaml`: kit
+   (`sbx policy log`: `l7 enforcement unavailable`). The rules can't live in `kits/markeli-agent-claude/spec.yaml`: kit
    network entries are host/port patterns only, without methods or paths. GET still lets data out through the URL,
    so this guards against writes, not exfiltration.
 
@@ -238,10 +239,10 @@ useful for pre-provisioning a sandbox or driving it from another script.
 
 Environment overrides: `AGENT_SSH_SOCK` and `AGENT_SSH_KEY` (the bot's agent socket and key, defaults
 `~/.ssh/markeli-agent.sock` and `~/.ssh/markeli_agent`) and `AGENT_SANDBOX_KIT` (a kit directory instead of the
-embedded one, e.g. `sandbox/kits/markeli-claude` to try a kit change without reinstalling). `sbx create` reuses a
+embedded one, e.g. `sandbox/kits/markeli-agent-claude` to try a kit change without reinstalling). `sbx create` reuses a
 local copy of the image; `--force-pull` makes it pull the image again. Every kit under `sandbox/kits/` is embedded; the
-launcher uses `markeli-claude` (choosing another is #31) and writes it to
-`~/.local/share/agent-sandbox/kits/<tool version>/` when a sandbox is created.
+launcher uses `markeli-agent-claude` unless `--kit` names another (see "Kits, setup and schedules") and writes it
+to `~/.local/share/agent-sandbox/kits/<tool version>/` when a sandbox is created.
 That directory always mirrors the embedded kit; the kits of other tool versions are deleted.
 
 The sandbox is sbx's own `claude` agent with two additions, which needs sbx 0.51 or newer (built-in agents are
@@ -296,6 +297,41 @@ path everywhere a sandbox is keyed by name — sandbox-scoped secrets, `sbx crea
 remote, `--no-attach`, and attach. Each named sandbox is its own independent clone with its own `sandbox-<name>`
 remote on the host (see "Update or recreate a sandbox"); use a separate branch per sandbox so they don't push over
 each other.
+
+## Kits, setup and schedules
+
+A kit under `sandbox/kits/` can have an `agent-sandbox.yaml` next to its `spec.yaml` (ADR 0007; sbx reads only
+`spec.yaml`; a kit without one is a plain sbx kit with nothing to set up): the sandbox's default name and workspace, its
+secrets, managed settings to install in it and a command to run on a schedule. `agent-sandbox --kit <kit>` creates a
+sandbox from it; while doing so it asks in the terminal for the secrets that aren't set up yet — a Keychain item's
+value, not echoed, or a whole GitHub App: a link that registers it with the kit's settings, the App ID, the `.pem`
+(stored base64 in the Keychain, the file deleted if you agree) and the installation, found through the App's API. The
+Apps' ids go to `~/.config/agent-sandbox/github-apps.json`; later runs ask nothing. Loading a kit checks
+`agent-sandbox.yaml` against `spec.yaml`: a secret that is neither a credential of the spec nor one of sbx's own
+services, or a required credential without a secret, stops it.
+
+```bash
+agent-sandbox --kit markeli-reviewer-claude                  # the reviewer, over ~/.local/share/agent-sandbox/reviewer
+agent-sandbox --kit markeli-reviewer-claude --no-workspace   # or with nothing on the Mac: a recreate loses its state
+agent-sandbox schedule start markeli-reviewer                # run the kit's command every 30 s through launchd
+agent-sandbox schedule status markeli-reviewer               # job loaded?, last run, failures in a row, the log's tail
+agent-sandbox schedule ls                                    # all scheduled sandboxes
+agent-sandbox schedule stop markeli-reviewer                 # unload the job; the sandbox stays
+agent-sandbox schedule start app --every 600 -- make check   # any sandbox, any command
+```
+
+`schedule start` writes the launchd job `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.<name>.plist`
+(`StartInterval`, `RunAtLoad`, a `PATH` with Homebrew). Each run is `agent-sandbox schedule tick`: it restores the bot's
+SSH agent (gone after a restart until something starts it) and runs the command in the sandbox's working directory
+through `sbx exec`, logged to `~/Library/Logs/agent-sandbox/<name>.log`; three failed runs in a row raise one macOS
+notification. `--recreate` pauses a sandbox's schedule while it replaces the sandbox. sbx and launchd run the tool by
+the dotnet tool shim `~/.dotnet/tools/agent-sandbox` (or `AGENT_SANDBOX_TOOL`), so updating the tool doesn't break
+them.
+
+The reviewer bot (`markeli-reviewer-claude`, spec `docs/specs/2026-12-18-reviewer-bot.md`, ADR 0006) reviews the
+PRs/MRs of `markeli-agent` and the ones the owner asks for, as a GitHub App and a GitLab service account. Its kit
+denies `git push` and `git commit` through `managed-settings.json` and runs one pass of the review skill every 30
+seconds. It holds the bot's SSH key for fetching, an accepted risk of the first iteration (see the spec).
 
 ## MCP servers on the host
 
@@ -476,7 +512,8 @@ local `make load` build reports `0.0.0+local`. To recreate on a specific release
 `--recreate` refuses to remove a clone-mode sandbox whose clone has commits not pushed to `origin`, checked via the
 `sandbox-<name>` git remote that clone mode adds to the host repo (no access into the sandbox itself is needed).
 That remote (and its git-daemon) only exists while the sandbox is running, so `--recreate` starts a stopped
-sandbox itself before checking — no need to `sbx exec <name> true` it awake first. The check **cannot** detect
+sandbox itself before checking — no need to `sbx exec <name> true` it awake first — and stops it again before
+`sbx rm`, which refuses a running sandbox since sbx 0.56. The check **cannot** detect
 uncommitted or staged-but-not-committed changes in the sandbox's working tree — the git-daemon that serves
 `sandbox-<name>` only exposes refs, not working-tree state — so push or otherwise save anything you care about
 before recreating, even when `--recreate` doesn't object.

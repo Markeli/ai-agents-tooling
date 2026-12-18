@@ -6,7 +6,7 @@ namespace AgentSandbox;
 internal static class EmbeddedKits
 {
 	/// <summary>The kit the launcher uses until kits become configurable (#31).</summary>
-	public const string Default = "markeli-claude";
+	public const string Default = "markeli-agent-claude";
 
 	private const string ResourcePrefix = "kits/";
 
@@ -134,6 +134,52 @@ internal static class EmbeddedKits
 		typeof(EmbeddedKits).Assembly.GetManifestResourceNames()
 			.Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal))
 			.Select(n => (n, n[ResourcePrefix.Length..].Replace('\\', '/')));
+
+	/// <summary>
+	/// Reads the kit <paramref name="kit"/> and its <c>agent-sandbox.yaml</c> from <paramref name="directory"/>, or from the
+	/// tool when it is <see langword="null"/>, without writing anything. A kit without <c>agent-sandbox.yaml</c> is a plain
+	/// sbx kit with nothing to set up.
+	/// </summary>
+	/// <exception cref="LauncherException">
+	/// The kit doesn't exist, its <c>agent-sandbox.yaml</c> is invalid, or it doesn't match its <c>spec.yaml</c>.
+	/// </exception>
+	public static async Task<ResolvedKit> LoadAsync(string kit, string? directory, CancellationToken cancellationToken)
+	{
+		var spec = await ReadAsync(kit, directory, KitSpec.FileName, cancellationToken)
+			?? throw new LauncherException(
+				Names.Contains(kit) || directory is not null
+					? $"kit {kit} has no {KitSpec.FileName}"
+					: $"no kit named '{kit}'; the tool has: {string.Join(", ", Names)}");
+
+		// A plain sbx kit: no secrets to set up, no managed settings, no schedule. The check below still stops it when its
+		// spec.yaml requires a credential
+		var profile = await ReadAsync(kit, directory, KitProfile.FileName, cancellationToken) is { } yaml
+			? KitProfile.Parse(yaml, kit)
+			: new KitProfile([]);
+		KitSpec.Check(profile, spec, kit);
+		var settings = profile.ManagedSettings is { } file
+			? await ReadAsync(kit, directory, file, cancellationToken)
+				?? throw new LauncherException($"kit {kit} has no {file}, which its {KitProfile.FileName} names")
+			: null;
+		return new ResolvedKit(kit, profile, settings);
+	}
+
+	private static async Task<string?> ReadAsync(string kit, string? directory, string file, CancellationToken cancellationToken)
+	{
+		if (Path.IsPathRooted(file) || file.Split('/', '\\').Contains(".."))
+		{
+			throw new LauncherException($"kit {kit}: {file} must be a path inside the kit");
+		}
+
+		if (directory is not null)
+		{
+			var path = Path.Combine(directory, file);
+			return File.Exists(path) ? await File.ReadAllTextAsync(path, cancellationToken) : null;
+		}
+
+		var resource = Resources().FirstOrDefault(r => r.Path == $"{kit}/{file}").Resource;
+		return resource is null ? null : System.Text.Encoding.UTF8.GetString(await ReadResourceAsync(resource, cancellationToken));
+	}
 
 	internal static async Task<byte[]> ReadResourceAsync(string resource, CancellationToken cancellationToken)
 	{

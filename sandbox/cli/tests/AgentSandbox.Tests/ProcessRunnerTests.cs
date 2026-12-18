@@ -22,6 +22,18 @@ public sealed class ProcessRunnerTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Writes_stdin_and_closes_it()
+	{
+		Assert.SkipWhen(OperatingSystem.IsWindows(), "needs /bin/cat");
+
+		var result = await _runner.RunAsync(
+			new ProcessSpec("/bin/cat", []) { StdIn = "secret line\n" },
+			TestContext.Current.CancellationToken);
+
+		result.Should().Be(new ProcessResult(0, "secret line\n"));
+	}
+
+	[Fact]
 	public async Task Passes_extra_environment_variables()
 	{
 		Assert.SkipWhen(OperatingSystem.IsWindows(), "needs /bin/sh");

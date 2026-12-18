@@ -17,6 +17,7 @@
 
 	<ItemGroup>
 		<PackageReference Include="System.CommandLine" />
+		<PackageReference Include="YamlDotNet" />
 	</ItemGroup>
 
 	<ItemGroup>
