@@ -6,8 +6,18 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Managed settings deny `git push --force`/`-f`, `gh pr merge` and `glab mr merge`, so the bot's rules against force
+  pushes and merging its own PR/MR no longer depend on the model alone. They match the command text: `gh pr merge` is
+  denied for any PR, also one the owner asks the bot to merge.
+
 ### Changed
 
+- Bot rules: the fixed four-step workflow for every message (silent thinking, plan, self-critique checklist,
+  step-by-step implementation) is replaced by one rule with its reason: show the plan and open questions before
+  writing code for a task that isn't trivial. Capitalised `NEVER`s are plain sentences, and the git rules say why
+  (SSH-only push, no force push, no self-merge), following the December 2026 Claude Code best practices.
 - Bot rules, .NET: no repository classes over EF Core; the context (`CuriosusDataContext<T>`) is created from its
   factory where it is needed and queried directly, shared write logic is an extension method of the context.
 - Bot rules, git: watching a PR/MR also covers its pipeline's outcome and merge conflicts with the target branch,

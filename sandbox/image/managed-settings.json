@@ -4,6 +4,16 @@
 		"command": "bash /etc/claude-code/statusline.sh"
 	},
 	"remoteControlAtStartup": true,
+	"permissions": {
+		"deny": [
+			"Bash(git push --force*)",
+			"Bash(git push -f*)",
+			"Bash(git push * --force*)",
+			"Bash(git push * -f*)",
+			"Bash(gh pr merge*)",
+			"Bash(glab mr merge*)"
+		]
+	},
 	"hooks": {
 		"SessionStart": [
 			{
