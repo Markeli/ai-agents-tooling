@@ -301,6 +301,7 @@ class FakeGitHub:
         self.fail_dismiss = False
         self.fail_resolve = False
         self.on_approve = lambda: None
+        self.comments = {}
 
     def key(self, full_name, number):
         return next(i for i, r in self.repositories.items() if r["full_name"] == full_name), int(number)
@@ -331,7 +332,12 @@ class FakeGitHub:
         if kind == "issues" and tail.startswith("events"):
             return lines(json.dumps(e) for e in self.events.get(key, []))
         if kind == "issues" and tail.startswith("comments"):
-            return "" if method == "GET" else "{}"
+            comments = self.comments.setdefault(key, [])
+            if method == "GET":
+                return lines(json.dumps(c) for c in comments)
+            comments.append({"id": len(comments) + 1, "user": {"login": BOT}, "body": data["body"],
+                             "html_url": f"https://github.com/{full_name}/pull/{number}#issuecomment-{len(comments) + 1}"})
+            return "{}"
         if tail == "":
             return json.dumps(self.pulls[key])
         if tail.startswith("comments"):
@@ -491,6 +497,26 @@ class GitHubTests(unittest.TestCase):
         self.watcher().once()
 
         self.assertEqual(len(self.reviews), 1)
+        self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "APPROVED")
+
+    def test_a_finding_outside_the_diff_blocks_approval_until_its_fix_is_confirmed(self):
+        self.findings = [{"priority": "P1", "title": "Bug", "path": "b.py", "line": 3, "body": "x", "inline": False,
+                          "changed": False}]
+        self.watcher().once()
+        self.findings = []
+        self.github.pulls[(10, 1)] = pull(1, head=HEAD_B)
+
+        self.watcher().once()
+
+        self.assertNotIn((10, 1), self.github.reviews)
+
+        self.checks = [{"id": "comment-1", "status": "fixed", "evidence": "fixed in b.py"}]
+        self.github.pulls[(10, 1)] = pull(1, head=HEAD_A[:-1] + "e")
+        self.watcher().once()
+
+        bodies = [c["body"] for c in self.github.comments[(10, 1)]]
+        self.assertTrue(bodies[1].startswith("Ответ на https://github.com/o/a/pull/1#issuecomment-1"))
+        self.assertIn("<!-- continuous-code-review:resolved:comment-1 -->", bodies[2])
         self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "APPROVED")
 
     def test_stops_visiting_a_merged_pr(self):

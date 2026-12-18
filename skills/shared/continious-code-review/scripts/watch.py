@@ -298,6 +298,10 @@ REPLY = """mutation($thread: ID!, $body: String!) {
 RESOLVE = """mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { id } } }"""
 
 
+def resolved_marker(thread):
+    return f"<!-- {MARKER}:resolved:{thread} -->"
+
+
 def login(author):
     # GraphQL names an App without the [bot] suffix that REST and the --user of an App carry
     if author is None:
@@ -318,6 +322,10 @@ class GitHub:
         # An installation token can't read /user: the login comes from the command line
         self.owner = self.user = args.user.lstrip("@")
         self.repositories = {}
+        self.wanted_cache = {}
+        self.comment_urls = {}
+        # Set by the watcher: merge bases kept across passes, one compare call less per PR and pass
+        self.state = None
         self.project_id = None
         if repo is not None:
             name = json.loads(run("gh", "repo", "view", "--json", "nameWithOwner", cwd=repo))["nameWithOwner"]
@@ -357,6 +365,7 @@ class GitHub:
         return self.repository(project)["ssh_url"]
 
     def candidates(self):
+        self.wanted_cache = {}
         if self.project_id is None:
             repositories = self.api("installation/repositories?per_page=100", many=".repositories[]")
             self.repositories.update((int(r["id"]), r) for r in repositories)
@@ -379,11 +388,25 @@ class GitHub:
             return True
         if self.args.label not in labels:
             return False
-        # Anyone with triage rights can label: only the label's last setter counts
-        events = self.api(f"{path}/issues/{int(number)}/events?per_page=100", many=".[]")
-        setters = [(event.get("actor") or {}).get("login") for event in events
-                   if event.get("event") == "labeled" and (event.get("label") or {}).get("name") == self.args.label]
-        return bool(setters) and setters[-1] == self.args.label_by
+        key = (path, int(number))
+        if key not in self.wanted_cache:
+            # Anyone with triage rights can label: only the label's last setter counts
+            events = self.api(f"{path}/issues/{int(number)}/events?per_page=100", many=".[]")
+            setters = [(event.get("actor") or {}).get("login") for event in events
+                       if event.get("event") == "labeled" and (event.get("label") or {}).get("name") == self.args.label]
+            self.wanted_cache[key] = bool(setters) and setters[-1] == self.args.label_by
+        return self.wanted_cache[key]
+
+    def merge_base(self, path, base, head):
+        cache = self.state / "merge-bases.json" if self.state else None
+        bases = json.loads(cache.read_text()) if cache and cache.exists() else {}
+        key = f"{path}:{base}...{head}"
+        if key not in bases:
+            # The diff of a PR starts at the merge base, which the PR itself doesn't name
+            bases[key] = self.api(f"{path}/compare/{base}...{head}?per_page=1")["merge_base_commit"]["sha"]
+            if cache:
+                save_json(cache, dict(list(bases.items())[-500:]))
+        return bases[key]
 
     def request(self, key):
         path, number = self.path(key)
@@ -391,9 +414,7 @@ class GitHub:
         state = "opened" if pr["state"] == "open" else "merged" if pr.get("merged") else "closed"
         head, base = pr["head"]["sha"], None
         if state == "opened":
-            # The diff of a PR starts at the merge base, which the PR itself doesn't name
-            compare = self.api(f"{path}/compare/{pr['base']['sha']}...{head}?per_page=1")
-            base = compare["merge_base_commit"]["sha"]
+            base = self.merge_base(path, pr["base"]["sha"], head)
         return {"iid": number, "project_id": key[0], "state": state, "draft": pr.get("draft"), "sha": head,
                 "title": pr["title"], "description": pr.get("body"), "web_url": pr["html_url"],
                 "author": pr["user"]["login"], "labels": [label["name"] for label in pr.get("labels", [])],
@@ -416,17 +437,36 @@ class GitHub:
                      "resolvable": True, "resolved": thread["isResolved"],
                      "position": {"path": comment["path"], "line": comment["line"]}}
                     for comment in comments]})
-        # Comments on the PR itself are context, not threads: they can't be resolved
-        for comment in self.api(f"{path}/issues/{number}/comments?per_page=100", many=".[]"):
-            result.append({"id": f"comment-{comment['id']}", "notes": [
-                {"author": {"username": (comment.get("user") or {}).get("login", "ghost")}, "body": comment["body"],
-                 "system": False, "resolvable": False}]})
+        # Comments on the PR itself are context, except the bot's own findings outside the diff: open until the bot
+        # confirms their fix with a resolved marker, so that they block an approval like a thread does
+        comments = self.api(f"{path}/issues/{number}/comments?per_page=100", many=".[]")
+        own = [comment["body"] for comment in comments if (comment.get("user") or {}).get("login") == self.owner]
+        for comment in comments:
+            thread = f"comment-{comment['id']}"
+            author = (comment.get("user") or {}).get("login", "ghost")
+            finding = author == self.owner and f"<!-- {MARKER}:finding:" in comment["body"]
+            self.comment_urls[thread] = comment.get("html_url")
+            result.append({"id": thread, "notes": [
+                {"author": {"username": author}, "body": comment["body"], "system": False, "resolvable": finding,
+                 "resolved": any(resolved_marker(thread) in body for body in own)}]})
         return result
 
     def reply(self, key, thread, body):
+        if thread.startswith("comment-"):
+            path, number = self.path(key)
+            url = self.comment_urls.get(thread)
+            body = f"Ответ на {url}\n\n{body}" if url else body
+            self.api(f"{path}/issues/{number}/comments", method="POST", data={"body": body})
+            return
         self.graphql(REPLY, thread=thread, body=body)
 
     def resolve(self, key, thread):
+        if thread.startswith("comment-"):
+            path, number = self.path(key)
+            self.api(f"{path}/issues/{number}/comments", method="POST",
+                     data={"body": f"Замечание {self.comment_urls.get(thread) or thread} закрыто.\n\n"
+                                   f"{resolved_marker(thread)}\n{WATCH_PR_MARKER}"})
+            return
         # When GitHub doesn't let the App resolve it, the owner does; the next pass approves then
         try:
             self.graphql(RESOLVE, thread=thread)
@@ -440,7 +480,7 @@ class GitHub:
         elif finding.get("changed"):
             location = {"path": finding["path"], "subject_type": "file"}
         else:
-            # Outside the diff there is no review thread to open
+            # Outside the diff there is no review thread to open: a comment that stays open until its fix is confirmed
             text += f"\n\nФайл `{safe_comment(finding['path'])}:{finding['line']}`."
             self.api(f"{path}/issues/{number}/comments", method="POST", data={"body": f"{text}\n{WATCH_PR_MARKER}"})
             return
@@ -500,6 +540,7 @@ class Watcher:
         scope = "all" if self.repo is None else str(self.forge.project_id)
         base = Path.home() / ".local/state" / MARKER / quote(self.forge.host, safe="") / scope
         self.directory = (args.output or base).expanduser().resolve()
+        self.forge.state = self.directory
         self.stopping = self.directory / "stop"
         self.lock_path = self.directory / "watch.lock"
 
@@ -547,6 +588,10 @@ class Watcher:
         # reviewed in this run (budget spent, model unavailable, request withdrawn)
         self.withdraw_stale_approval(key, mr, folder)
         if mr.get("draft") or mr.get("work_in_progress"):
+            return
+        approved = folder / "approved.json"
+        if approved.exists() and json.loads(approved.read_text()).get("sha") == mr["sha"]:
+            # Approved with none of its threads open: nothing to recheck until a new head, and no API calls spent
             return
         threads = self.forge.threads(key)
         managed = self.owned_open(threads)
