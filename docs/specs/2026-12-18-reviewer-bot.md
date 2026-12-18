@@ -83,8 +83,8 @@ Functional:
 
    The reviewer gets managed settings of its own on top of the image's: the image ships
    `/etc/claude-code/roles/reviewer.json` (`sandbox/image/roles/reviewer.json`) with `permissions.deny` for
-   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox reviewer start`
-   copies it with `sbx exec markeli-reviewer sudo install …` to `/etc/claude-code/managed-settings.d/50-reviewer.json`
+   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox reviewer
+   start` copies it with `sbx exec markeli-reviewer sudo install …` to `/etc/claude-code/managed-settings.d/50-reviewer.json`
    before loading the job (a kit install hook was the first idea, but sbx doesn't document the hook's user or the
    `files` schema; `sbx exec` is known to work). Claude Code merges that drop-in directory after `managed-settings.json`
    (checked with 2.1.306: a deny rule in a drop-in blocked its command under `--dangerously-skip-permissions`), so the
