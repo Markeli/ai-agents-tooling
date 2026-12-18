@@ -21,8 +21,11 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 - `--no-workspace` creates a sandbox without a path (`sbx inspect` shows it with no workspace and no clone mount).
 - `agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]`, `stop`, `status`, `ls` and the hidden
   `tick`: a launchd job per sandbox that runs the command (by default the one of the sandbox's kit) through `sbx exec`,
-  restoring the bot's SSH agent first, with one notification after three failed runs in a row. `--recreate` pauses a
-  sandbox's schedule while it replaces the sandbox.
+  restoring the bot's SSH agent first (the job keeps the socket, key and state directory it was started with), with
+  one notification after three failed runs in a row. `--recreate` pauses a sandbox's schedule while it replaces the
+  sandbox and resumes it in the new sandbox's directory.
+- An existing sandbox is attached to only when `sbx inspect` lists the kit asked for (`markeli-claude` counts as
+  `markeli-agent-claude`); otherwise `--recreate` replaces it.
 - `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
   GitHub App from its private key in the Keychain, for a `github-app` secret (`sbx secret set --command`).
 - The kit `markeli-reviewer-claude`: the reviewer bot (docs/specs/2026-12-18-reviewer-bot.md), with a GitHub App and

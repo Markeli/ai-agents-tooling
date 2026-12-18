@@ -672,7 +672,7 @@ public sealed class LauncherTests
 	[Fact]
 	public async Task Installs_the_kits_managed_settings_again_when_attaching_to_an_existing_sandbox()
 	{
-		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = """{"host_mounts": []}""" };
+		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = LauncherFixture.NoWorkspaceInspect("rev-kit") };
 		fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev"), "{}");
 		var install = $"sbx exec rev sh -c printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\" sh e30= "
 			+ "/etc/claude-code/managed-settings.d/50-rev-kit.json";
@@ -687,7 +687,7 @@ public sealed class LauncherTests
 	[Fact]
 	public async Task Does_not_attach_when_the_managed_settings_cannot_be_installed()
 	{
-		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = """{"host_mounts": []}""" };
+		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = LauncherFixture.NoWorkspaceInspect("rev-kit") };
 		fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev"), "{}");
 		fixture.Runner.OnProgram("sbx", spec => spec.Arguments is ["exec", "rev", "sh", "-c", var script, ..] && script.Contains("install")
 			? new ProcessResult(1, StdErr: "sudo: a password is required\u001b]0;x\u0007")
@@ -729,30 +729,75 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
-	public async Task Recreate_pauses_the_sandboxs_schedule_and_loads_it_again_after_the_managed_settings()
+	public async Task Recreate_pauses_the_schedule_and_resumes_it_in_the_new_sandboxs_directory_with_the_same_job()
 	{
-		var fixture = new LauncherFixture { Exists = true };
-		var loaded = true;
-		fixture.Runner
-			.On("launchctl print gui/501/com.github.markeli.agent-sandbox.schedule.app", _ => new ProcessResult(loaded ? 0 : 113))
-			.On("launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app", _ =>
-			{
-				loaded = false;
-				return new ProcessResult(0);
-			})
-			.On("launchctl bootstrap gui/501 /home/owner/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.app.plist", _ =>
-			{
-				loaded = true;
-				return new ProcessResult(0);
-			});
+		var home = Directory.CreateTempSubdirectory("agent-sandbox-launcher-schedule-").FullName;
+		try
+		{
+			var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.DirectInspect("/work/app") };
+			var schedule = LauncherFixture.ScheduleSettings(home);
+			fixture.Settings = fixture.Settings with { Schedule = schedule };
+			Directory.CreateDirectory(Path.GetDirectoryName(schedule.JobFile("app"))!);
+			await File.WriteAllTextAsync(schedule.JobFile("app"), """{"Every":600,"Command":"make check"}""", TestContext.Current.CancellationToken);
+			var loaded = true;
+			fixture.Runner
+				.On("launchctl print gui/501/com.github.markeli.agent-sandbox.schedule.app", _ => new ProcessResult(loaded ? 0 : 113))
+				.On("launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app", _ =>
+				{
+					loaded = false;
+					return new ProcessResult(0);
+				})
+				.On($"launchctl bootstrap gui/501 {schedule.PlistFile("app")}", _ =>
+				{
+					loaded = true;
+					return new ProcessResult(0);
+				})
+				.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude", _ =>
+				{
+					fixture.Exists = true;
+					fixture.Inspect = LauncherFixture.NoWorkspaceInspect(EmbeddedKits.Default);
+					return new ProcessResult(0);
+				});
 
-		(await fixture.RunAsync(Defaults with { Recreate = true, NoAttach = true })).Should().Be(0);
+			(await fixture.RunAsync(new LauncherOptions { Name = "app", NoWorkspace = true, Recreate = true, NoAttach = true })).Should().Be(0);
 
-		fixture.Runner.CommandLines.Should().ContainInOrder(
-			"launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app",
-			"sbx rm app",
-			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app",
-			"launchctl bootstrap gui/501 /home/owner/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.app.plist");
+			fixture.Runner.CommandLines.Should().ContainInOrder(
+				"launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app",
+				"sbx rm app",
+				"sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude",
+				$"launchctl bootstrap gui/501 {schedule.PlistFile("app")}");
+			var plist = await File.ReadAllTextAsync(schedule.PlistFile("app"), TestContext.Current.CancellationToken);
+			plist.Should().Contain("<string>/home/agent/workspace</string>").And.NotContain("/work/app")
+				.And.Contain("<string>make check</string>").And.Contain("<integer>600</integer>");
+		}
+		finally
+		{
+			Directory.Delete(home, recursive: true);
+		}
+	}
+
+	[Fact]
+	public async Task Refuses_to_attach_to_a_sandbox_created_from_another_kit()
+	{
+		var fixture = new LauncherFixture("markeli-reviewer") { Exists = true, Inspect = LauncherFixture.NoWorkspaceInspect(EmbeddedKits.Default) };
+		fixture.Kits["markeli-reviewer-claude"] = new ResolvedKit("markeli-reviewer-claude", new KitProfile([], "markeli-reviewer"), null);
+
+		var act = () => fixture.RunAsync(new LauncherOptions { Kit = "markeli-reviewer-claude", NoWorkspace = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"sandbox markeli-reviewer was created from kit markeli-agent-claude, not markeli-reviewer-claude: "
+			+ "use --recreate to replace it, or --name to keep both");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx run") || c.StartsWith("sbx exec"));
+	}
+
+	[Fact]
+	public async Task Takes_a_sandbox_of_the_bots_kit_under_its_old_name_for_the_bots_kit()
+	{
+		var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.CloneInspect(LauncherFixture.Repo, "markeli-claude") };
+
+		(await fixture.RunAsync(Defaults)).Should().Be(0);
+
+		fixture.Runner.CommandLines.Last().Should().Be("sbx run --name app");
 	}
 
 	[Fact]

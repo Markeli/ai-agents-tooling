@@ -87,6 +87,53 @@ public sealed class ScheduleTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Start_passes_the_ssh_agent_and_the_state_directory_it_was_started_with_to_launchd()
+	{
+		var settings = Settings with { SshSocket = "/custom/agent.sock", SshKey = "/custom/key" };
+
+		await NewSchedule().StartAsync(new ScheduleStartOptions(Name), settings, TestContext.Current.CancellationToken);
+
+		(await File.ReadAllTextAsync(Settings.PlistFile(Name), TestContext.Current.CancellationToken)).Should()
+			.Contain("<key>AGENT_SSH_SOCK</key>\n\t\t<string>/custom/agent.sock</string>")
+			.And.Contain("<key>AGENT_SSH_KEY</key>\n\t\t<string>/custom/key</string>")
+			.And.Contain($"<key>XDG_DATA_HOME</key>\n\t\t<string>{Settings.DataDirectory}</string>");
+	}
+
+	[Fact]
+	public async Task Resume_keeps_the_job_and_takes_the_sandboxs_new_directory()
+	{
+		await StartAsync(new ScheduleStartOptions(Name, 600, "make check"));
+		await NewSchedule().UnloadAsync(Name, Settings, TestContext.Current.CancellationToken);
+		_runner.On($"sbx inspect {Name} --json", 0, Inspect("/kits/0.3.0/markeli-reviewer-claude", "/Users/owner/reviewer"));
+
+		await NewSchedule().ResumeAsync(Name, Settings, TestContext.Current.CancellationToken);
+
+		_loaded.Should().BeTrue();
+		(await File.ReadAllTextAsync(Settings.PlistFile(Name), TestContext.Current.CancellationToken)).Should()
+			.Contain("<string>/Users/owner/reviewer</string>").And.NotContain("/home/agent/workspace")
+			.And.Contain("<string>make check</string>").And.Contain("<integer>600</integer>");
+	}
+
+	[Fact]
+	public async Task Resume_without_a_saved_job_says_to_start_again()
+	{
+		var act = () => NewSchedule().ResumeAsync(Name, Settings, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith(
+			$"the schedule of {Name} has no {Settings.JobFile(Name)}");
+	}
+
+	[Fact]
+	public async Task Stop_removes_the_saved_job_too()
+	{
+		await StartAsync(new ScheduleStartOptions(Name));
+
+		await NewSchedule().StopAsync(Name, Settings, TestContext.Current.CancellationToken);
+
+		File.Exists(Settings.JobFile(Name)).Should().BeFalse();
+	}
+
+	[Fact]
 	public async Task Start_takes_the_command_and_interval_given()
 	{
 		await StartAsync(new ScheduleStartOptions(Name, 600, "make check & echo <done>"));

@@ -40,11 +40,23 @@ internal sealed partial class Launcher(
 		await EnsureBotAgentAsync(settings, cancellationToken);
 
 		var exists = await SandboxExistsAsync(name, cancellationToken);
-		if (exists && !options.Recreate && await InspectAsync(name, cancellationToken) is var existing && existing != source)
+		if (exists && !options.Recreate)
 		{
-			throw new LauncherException(
-				$"sandbox {existing.Describe(name)}, not as asked ({source.Describe(name)}): "
-				+ "use --recreate to replace it, or --name to keep both");
+			var (existing, existingKit) = await InspectAsync(name, cancellationToken);
+			if (existing != source)
+			{
+				throw new LauncherException(
+					$"sandbox {existing.Describe(name)}, not as asked ({source.Describe(name)}): "
+					+ "use --recreate to replace it, or --name to keep both");
+			}
+
+			// Its kit fixed its network, credentials and SSH agent at sbx create: another kit's settings on top would mix two
+			if (existingKit != kit.Name)
+			{
+				throw new LauncherException(
+					$"sandbox {name} was created from kit {existingKit ?? "(none of agent-sandbox's)"}, not {kit.Name}: "
+					+ "use --recreate to replace it, or --name to keep both");
+			}
 		}
 
 		IReadOnlyList<SecretBinding> bindings = [];
@@ -62,7 +74,7 @@ internal sealed partial class Launcher(
 		{
 			// A scheduled run must not reach the new sandbox before its managed settings are in, nor go on if this fails
 			scheduled = await schedule.UnloadAsync(name, settings.Schedule, cancellationToken);
-			await RecreateAsync(await InspectAsync(name, cancellationToken), name, options.Yes, cancellationToken);
+			await RecreateAsync((await InspectAsync(name, cancellationToken)).Source, name, options.Yes, cancellationToken);
 			exists = await SandboxExistsAsync(name, cancellationToken);
 		}
 
@@ -89,7 +101,7 @@ internal sealed partial class Launcher(
 
 		if (scheduled)
 		{
-			await schedule.ReloadAsync(name, settings.Schedule, cancellationToken);
+			await schedule.ResumeAsync(name, settings.Schedule, cancellationToken);
 		}
 
 		await PrintImageAsync(name, cancellationToken);
@@ -210,13 +222,14 @@ internal sealed partial class Launcher(
 	}
 
 	// What the sandbox was made from is read from sbx, never assumed from the current command line
-	private async Task<SandboxSource> InspectAsync(string name, CancellationToken cancellationToken)
+	private async Task<(SandboxSource Source, string? Kit)> InspectAsync(string name, CancellationToken cancellationToken)
 	{
 		var result = await runner.RunAsync(Sbx("inspect", name, "--json"), cancellationToken);
-		return (result.Succeeded ? SandboxSource.FromInspect(result.StdOut) : null)
+		var source = (result.Succeeded ? SandboxSource.FromInspect(result.StdOut) : null)
 			?? throw new LauncherException(
 				$"cannot tell whether sandbox {name} is a clone or a directory (sbx inspect {name} --json, exit "
 				+ $"{result.ExitCode}); nothing was changed");
+		return (source, SandboxInspect.Kit(result.StdOut));
 	}
 
 	private async Task EnsureBotAgentAsync(LauncherSettings settings, CancellationToken cancellationToken)

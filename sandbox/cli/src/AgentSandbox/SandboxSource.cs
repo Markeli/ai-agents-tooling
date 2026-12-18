@@ -82,3 +82,45 @@ internal sealed record SandboxSource(bool IsClone, string Path)
 
 	private static string Normalize(string path) => System.IO.Path.TrimEndingDirectorySeparator(path);
 }
+
+/// <summary>Other facts of <c>sbx inspect &lt;name&gt; --json</c>.</summary>
+internal static class SandboxInspect
+{
+	// Kits renamed since sandboxes were created from them
+	private static readonly IReadOnlyDictionary<string, string> Renamed = new Dictionary<string, string>(StringComparer.Ordinal)
+	{
+		["markeli-claude"] = EmbeddedKits.Default,
+	};
+
+	/// <summary>
+	/// The agent-sandbox kit the sandbox was created from: the local kit directory among its kits (agent-sandbox writes
+	/// them as <c>.../kits/&lt;version&gt;/&lt;kit&gt;</c>); <see langword="null"/> when it has none.
+	/// </summary>
+	public static string? Kit(string json) =>
+		Read(json, root => root.TryGetProperty("kits", out var kits) && kits.ValueKind == JsonValueKind.Array
+			? kits.EnumerateArray()
+				.Where(k => k.ValueKind == JsonValueKind.String && System.IO.Path.IsPathRooted(k.GetString()))
+				.Select(k => System.IO.Path.GetFileName(k.GetString()!.TrimEnd('/')))
+				.Select(k => Renamed.GetValueOrDefault(k, k))
+				.FirstOrDefault()
+			: null);
+
+	/// <summary>Where commands run in the sandbox: its workspace, or its home's workspace directory without one.</summary>
+	public static string? WorkingDirectory(string json) =>
+		Read(json, root => new[] { "effective_working_dir", "workspace" }
+			.Select(p => root.TryGetProperty(p, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null)
+			.FirstOrDefault(d => d is { Length: > 0 }));
+
+	private static string? Read(string json, Func<JsonElement, string?> read)
+	{
+		try
+		{
+			using var document = JsonDocument.Parse(json);
+			return document.RootElement.ValueKind == JsonValueKind.Object ? read(document.RootElement) : null;
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+}

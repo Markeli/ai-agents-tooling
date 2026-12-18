@@ -33,6 +33,8 @@ internal sealed record ScheduleSettings(
 
 	// Outside any workspace, which a sandbox can write
 	public string StateFile(string name) => Path.Combine(DataDirectory, "agent-sandbox", "schedule", $"{name}.json");
+
+	public string JobFile(string name) => Path.Combine(DataDirectory, "agent-sandbox", "schedule", $"{name}.job.json");
 }
 
 /// <summary>
@@ -54,7 +56,8 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 			throw new LauncherException($"no sandbox {options.Name} (sbx inspect, exit {inspect.ExitCode}); create it first");
 		}
 
-		var (kitName, directory) = ReadInspect(inspect.StdOut, options.Name);
+		var kitName = SandboxInspect.Kit(inspect.StdOut);
+		var directory = WorkingDirectory(inspect.StdOut, options.Name);
 		var kit = kitName is null ? null : await settings.LoadKit(kitName, cancellationToken);
 		var defaults = kit?.Profile.Schedule;
 		var every = options.Every ?? defaults?.Every
@@ -72,7 +75,7 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 			await ManagedSettings.InstallAsync(runner, options.Name, kit.Name, managed, cancellationToken);
 		}
 
-		await LoadAsync(settings, options.Name, Plist(settings, options.Name, directory, command, every), cancellationToken);
+		await LoadAsync(settings, options.Name, new Job(every, command), directory, cancellationToken);
 		await output.WriteLineAsync(
 			$"agent-sandbox: {options.Name} runs `{command}` every {every} s in {directory}; log {settings.LogFile(options.Name)}");
 		return 0;
@@ -81,9 +84,9 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 	public async Task<int> StopAsync(string name, ScheduleSettings settings, CancellationToken cancellationToken)
 	{
 		var wasLoaded = await UnloadAsync(name, settings, cancellationToken);
-		if (File.Exists(settings.PlistFile(name)))
+		foreach (var file in new[] { settings.PlistFile(name), settings.JobFile(name) }.Where(File.Exists))
 		{
-			File.Delete(settings.PlistFile(name));
+			File.Delete(file);
 		}
 
 		await output.WriteLineAsync(wasLoaded
@@ -193,19 +196,51 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 		return true;
 	}
 
-	/// <summary>Loads the job of <paramref name="name"/> again from its file, after <see cref="UnloadAsync"/>.</summary>
-	public async Task ReloadAsync(string name, ScheduleSettings settings, CancellationToken cancellationToken) =>
-		await BootstrapAsync(settings.PlistFile(name), cancellationToken);
+	/// <summary>
+	/// Loads the job of <paramref name="name"/> again after <see cref="UnloadAsync"/>, for the sandbox as it is now: a
+	/// recreated sandbox may work in another directory, while the command and the interval stay the owner's.
+	/// </summary>
+	public async Task ResumeAsync(string name, ScheduleSettings settings, CancellationToken cancellationToken)
+	{
+		var job = await ReadJobAsync(settings.JobFile(name), cancellationToken)
+			?? throw new LauncherException($"the schedule of {name} has no {settings.JobFile(name)}; run schedule start again");
+		var inspect = await runner.RunAsync(new ProcessSpec("sbx", ["inspect", name, "--json"]), cancellationToken);
+		if (!inspect.Succeeded)
+		{
+			throw new LauncherException($"cannot resume the schedule of {name}: sbx inspect, exit {inspect.ExitCode}");
+		}
 
-	private async Task LoadAsync(ScheduleSettings settings, string name, string plist, CancellationToken cancellationToken)
+		await LoadAsync(settings, name, job, WorkingDirectory(inspect.StdOut, name), cancellationToken);
+	}
+
+	private async Task LoadAsync(ScheduleSettings settings, string name, Job job, string directory, CancellationToken cancellationToken)
 	{
 		Directory.CreateDirectory(settings.LaunchAgents);
 		Directory.CreateDirectory(Path.GetDirectoryName(settings.LogFile(name))!);
+		Directory.CreateDirectory(Path.GetDirectoryName(settings.JobFile(name))!);
 
 		// A job loaded before keeps its old arguments until it is unloaded
 		await UnloadAsync(name, settings, cancellationToken);
-		await File.WriteAllTextAsync(settings.PlistFile(name), plist, cancellationToken);
+		await File.WriteAllTextAsync(settings.JobFile(name), JsonSerializer.Serialize(job), cancellationToken);
+		await File.WriteAllTextAsync(
+			settings.PlistFile(name), Plist(settings, name, directory, job.Command, job.Every), cancellationToken);
 		await BootstrapAsync(settings.PlistFile(name), cancellationToken);
+	}
+
+	private static string WorkingDirectory(string json, string name) =>
+		SandboxInspect.WorkingDirectory(json) ?? throw new LauncherException($"sbx inspect doesn't say where {name} works");
+
+	private static async Task<Job?> ReadJobAsync(string file, CancellationToken cancellationToken)
+	{
+		try
+		{
+			await using var stream = File.OpenRead(file);
+			return await JsonSerializer.DeserializeAsync<Job>(stream, cancellationToken: cancellationToken);
+		}
+		catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException)
+		{
+			return null;
+		}
 	}
 
 	private async Task BootstrapAsync(string plistFile, CancellationToken cancellationToken)
@@ -232,37 +267,12 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 			new ProcessSpec("launchctl", ["print", $"{await GuiDomainAsync(cancellationToken)}/{LabelPrefix}{name}"]),
 			cancellationToken)).Succeeded;
 
-	// The kit's name from the kits sbx was created with (agent-sandbox writes them as .../kits/<version>/<kit>), and the
-	// directory the command runs in
-	private static (string? Kit, string Directory) ReadInspect(string json, string name)
-	{
-		try
-		{
-			using var document = JsonDocument.Parse(json);
-			var root = document.RootElement;
-			var kit = root.TryGetProperty("kits", out var kits) && kits.ValueKind == JsonValueKind.Array
-				? kits.EnumerateArray()
-					.Where(k => k.ValueKind == JsonValueKind.String && Path.IsPathRooted(k.GetString()))
-					.Select(k => Path.GetFileName(k.GetString()!.TrimEnd('/')))
-					.FirstOrDefault()
-				: null;
-			var directory = new[] { "effective_working_dir", "workspace" }
-				.Select(p => root.TryGetProperty(p, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null)
-				.FirstOrDefault(d => d is { Length: > 0 })
-				?? throw new LauncherException($"sbx inspect doesn't say where {name} works");
-			return (kit, directory);
-		}
-		catch (JsonException)
-		{
-			throw new LauncherException($"cannot read sbx inspect {name} --json");
-		}
-	}
-
 	private static string Plist(ScheduleSettings settings, string name, string directory, string command, int every)
 	{
 		static string String(string value) => $"<string>{SecurityElement.Escape(value)}</string>";
 
-		// launchd starts jobs with a minimal PATH: sbx comes from Homebrew or /usr/local/bin
+		// launchd starts jobs with a minimal environment: sbx comes from Homebrew or /usr/local/bin, and the SSH agent and
+		// the state directory are the ones the schedule was started with, not the defaults
 		var path = string.Join(
 			':', "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", Path.Combine(settings.Home, ".dotnet", "tools"));
 		string[] arguments = [settings.ToolPath, "schedule", "tick", name, "--directory", directory, "--command", command];
@@ -285,6 +295,12 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 				<dict>
 					<key>PATH</key>
 					{String(path)}
+					<key>AGENT_SSH_SOCK</key>
+					{String(settings.SshSocket)}
+					<key>AGENT_SSH_KEY</key>
+					{String(settings.SshKey)}
+					<key>XDG_DATA_HOME</key>
+					{String(settings.DataDirectory)}
 				</dict>
 				<key>StandardOutPath</key>
 				{String(settings.LogFile(name))}
@@ -337,6 +353,9 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 		await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(state), cancellationToken);
 		File.Move(temporary, file, overwrite: true);
 	}
+
+	/// <summary>What a schedule runs, kept so that it survives a recreate of its sandbox.</summary>
+	internal sealed record Job(int Every, string Command);
 
 	internal sealed record TickState(DateTimeOffset? LastRun, int? ExitCode, int Failures, bool Notified)
 	{

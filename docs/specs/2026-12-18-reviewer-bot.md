@@ -73,7 +73,9 @@ Functional:
    Without a terminal a missing secret stops before `sbx create`, and before `sbx rm` with `--recreate`. On every run,
    not only after `sbx create`, it installs the kit's managed settings and stops before attaching if that fails;
    `schedule start` installs them too before loading the job. `--recreate` pauses the sandbox's schedule before
-   removing it and loads it again after the managed settings are in.
+   removing it and resumes it after the managed settings are in, with the same command and interval in the new
+   sandbox's working directory. An existing sandbox created from another kit (the kit path `sbx inspect` lists) is
+   not attached to: its network, credentials and SSH agent came from that kit; `--recreate` replaces it.
 2. `agent-sandbox github-app-token --app-id <id> --installation-id <id> --key-item <item>` prints a GitHub App
    installation token and nothing else on stdout:
    - reads the private key from the Keychain item, which holds the PEM file base64-encoded so that the value is one
@@ -139,7 +141,9 @@ Functional:
    `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.<sandbox>.plist`; without `--every` and a command
    it takes the ones of the kit the sandbox was created from (the kit path `sbx inspect` lists). Every `StartInterval`
    seconds it runs `<agent-sandbox> schedule tick`, logging to `~/Library/Logs/agent-sandbox/<sandbox>.log`. `tick`:
-   - restores the bot's SSH agent, which a restart leaves gone while its socket file stays;
+   - restores the bot's SSH agent, which a restart leaves gone while its socket file stays: the job gets the agent's
+     socket and key (`AGENT_SSH_SOCK`, `AGENT_SSH_KEY`) and the state directory (`XDG_DATA_HOME`) `schedule start` was
+     run with, as launchd doesn't pass the shell's environment;
    - runs the command with `sbx exec` in the sandbox's working directory (its workspace, or `/home/agent/workspace`
      without one); `sbx exec` starts a stopped sandbox first;
    - for the reviewer, `run --once` polls once, works through what is ready and exits; when another run still holds

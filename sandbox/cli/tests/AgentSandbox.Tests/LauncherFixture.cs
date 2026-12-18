@@ -117,10 +117,16 @@ internal sealed class LauncherFixture
 	public Task<int> RunAsync(LauncherOptions options) =>
 		NewLauncher().RunAsync(options, Settings, CancellationToken.None);
 
-	public static string CloneInspect(string repo) =>
-		$$"""{"name": "app", "state": "stopped", "workspace": "{{repo}}", "source_repo_dir": "{{repo}}"}""";
+	public static string CloneInspect(string repo, string kit = EmbeddedKits.Default) =>
+		$$"""{"name": "app", "state": "stopped", "kits": {{KitList(kit)}}, "workspace": "{{repo}}", "source_repo_dir": "{{repo}}"}""";
 
-	public static string DirectInspect(string path) => $$"""{"name": "app", "state": "stopped", "workspace": "{{path}}"}""";
+	public static string DirectInspect(string path, string kit = EmbeddedKits.Default) =>
+		$$"""{"name": "app", "state": "stopped", "kits": {{KitList(kit)}}, "workspace": "{{path}}"}""";
+
+	public static string NoWorkspaceInspect(string kit) =>
+		$$"""{"name": "app", "kits": {{KitList(kit)}}, "host_mounts": [], "effective_working_dir": "/home/agent/workspace"}""";
+
+	private static string KitList(string kit) => $$"""["docker.io/sbx/claude@sha256:aab6", "/data/agent-sandbox/kits/0.3.0/{{kit}}"]""";
 
 	private ProcessResult RemoveSandbox(ProcessSpec spec)
 	{
