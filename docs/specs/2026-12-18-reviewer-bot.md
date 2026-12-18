@@ -72,8 +72,8 @@ Functional:
 
    Without a terminal a missing secret stops before `sbx create`, and before `sbx rm` with `--recreate`. On every run,
    not only after `sbx create`, it installs the kit's managed settings and stops before attaching if that fails;
-   `schedule start` installs them too before loading the job. `--recreate` pauses the sandbox's schedule before removing it and
-   loads it again after the managed settings are in.
+   `schedule start` installs them too before loading the job. `--recreate` pauses the sandbox's schedule before
+   removing it and loads it again after the managed settings are in.
 2. `agent-sandbox github-app-token --app-id <id> --installation-id <id> --key-item <item>` prints a GitHub App
    installation token and nothing else on stdout:
    - reads the private key from the Keychain item, which holds the PEM file base64-encoded so that the value is one
