@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watch one GitLab project and delegate review to a read-only Claude session."""
+"""Watch GitLab merge requests and delegate review to a read-only Claude session."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
@@ -188,20 +188,48 @@ def review_budget(folder, discussions):
 class Watcher:
     def __init__(self, args):
         self.args = args
-        self.repo = Path(run("git", "rev-parse", "--show-toplevel").strip())
-        self.project = json.loads(run("glab", "repo", "view", "--output", "json", cwd=self.repo))
-        self.host = urlsplit(self.project["web_url"]).netloc
-        self.remote = self.project["ssh_url_to_repo"]
-        self.endpoint = f"projects/{int(self.project['id'])}/merge_requests"
+        self.projects = {}
+        if args.all_projects:
+            # Every project the user can reach: no checkout, MRs found by user across GitLab
+            self.repo = None
+            self.project = None
+            self.host = args.host
+            base = Path.home() / ".local/state" / MARKER / quote(self.host, safe="") / "all"
+        else:
+            self.repo = Path(run("git", "rev-parse", "--show-toplevel").strip())
+            self.project = json.loads(run("glab", "repo", "view", "--output", "json", cwd=self.repo))
+            self.projects[int(self.project["id"])] = self.project
+            self.host = urlsplit(self.project["web_url"]).netloc
+            base = Path.home() / ".local/state" / MARKER / quote(self.host, safe="") / str(self.project["id"])
         self.owner = self.api("user")["username"]
         self.user = (args.user or self.owner).lstrip("@")
-        self.directory = args.output or (
-            Path.home() / ".local/state" / MARKER / quote(self.host, safe="") / str(self.project["id"])
-        )
-        self.directory = self.directory.expanduser().resolve()
+        self.directory = (args.output or base).expanduser().resolve()
         self.stopping = self.directory / "stop"
         self.lock_path = self.directory / "watch.lock"
         self.budget_skips = {}
+
+    def endpoint(self, key):
+        project, iid = key
+        return f"projects/{int(project)}/merge_requests/{int(iid)}"
+
+    def folder(self, key):
+        # A checkout's directory is already per project; across projects each one gets its own
+        project, iid = key
+        return self.directory / str(project) / str(iid) if self.repo is None else self.directory / str(iid)
+
+    def remote(self, project):
+        if project not in self.projects:
+            self.projects[project] = self.api(f"projects/{int(project)}")
+        return self.projects[project]["ssh_url_to_repo"]
+
+    def tracked(self):
+        pattern = "[0-9]*/[0-9]*/tracking" if self.repo is None else "[0-9]*/tracking"
+        result = set()
+        for path in self.directory.glob(pattern):
+            iid = int(path.parent.name)
+            project = int(path.parent.parent.name) if self.repo is None else int(self.project["id"])
+            result.add((project, iid))
+        return result
 
     def api(self, path, *, many=False, method="GET", data=None):
         command = ["glab", "api", "--hostname", self.host, "--method", method, path]
@@ -214,12 +242,13 @@ class Watcher:
 
     def candidates(self):
         roles = ["reviewer", "assignee"] if self.args.role == "both" else [self.args.role]
+        scope = "merge_requests" if self.repo is None else f"projects/{int(self.project['id'])}/merge_requests"
         result = {}
         for role in roles:
             query = f"state=opened&scope=all&per_page=100&{role}_username={quote(self.user, safe='')}"
-            for mr in self.api(f"{self.endpoint}?{query}", many=True):
+            for mr in self.api(f"{scope}?{query}", many=True):
                 if not mr.get("draft") and not mr.get("work_in_progress"):
-                    result[mr["iid"]] = mr
+                    result[(int(mr["project_id"]), int(mr["iid"]))] = mr
         return result
 
     def discussions(self, endpoint):
@@ -236,13 +265,18 @@ class Watcher:
                 result[thread["id"]] = thread
         return result
 
-    def process(self, iid, assigned):
-        endpoint = f"{self.endpoint}/{iid}"
+    def process(self, key, assigned):
+        endpoint = self.endpoint(key)
+        iid = key[1]
         mr = self.api(endpoint)
-        tracked = self.directory / str(iid) / "tracking"
+        folder = self.folder(key)
+        tracked = folder / "tracking"
         if mr["state"] != "opened":
             tracked.unlink(missing_ok=True)
             return
+        # An approval covers only the head it names: withdrawn before anything else, even when the new head can't be
+        # reviewed in this run (budget spent, model unavailable, request withdrawn)
+        self.withdraw_stale_approval(endpoint, mr, folder)
         if mr.get("draft") or mr.get("work_in_progress"):
             return
         threads = self.discussions(endpoint)
@@ -255,15 +289,18 @@ class Watcher:
         if not all(SHA.fullmatch(value or "") for value in refs.values()) or mr["sha"] != refs["head_sha"]:
             return
         revision = f"{refs['head_sha']}-{refs['base_sha']}-{refs['start_sha']}"
-        folder = self.directory / str(iid)
         mode = "published" if self.args.publish else "local"
         # Resume older plans with their original marker namespace. Reports already
         # completed by a previous reviewer count, so switching models costs no rerun.
         backends = ("claude", "codex", "")
         stems = {name: f"{revision}.{name + '.' if name else ''}{mode}" for name in backends}
-        if any((folder / f"{stem}.json").exists() for stem in stems.values()):
+        reports = [folder / f"{stem}.json" for stem in stems.values()]
+        if done := next((report for report in reports if report.exists()), None):
+            # Decided from the stored review and the threads as they are now, without a model call: a thread the
+            # owner resolved by hand after the fix was confirmed unblocks the approval of the same head
+            self.approve_if_agreed(endpoint, mr, folder, done, threads, self.assigned(mr))
             return
-        folder.mkdir(exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         backend = next((name for name, stem in stems.items()
                         if (folder / f"{stem}.pending.json").exists()), "claude")
         report = folder / f"{stems[backend]}.json"
@@ -293,7 +330,7 @@ class Watcher:
                     raise RuntimeError("Ревью остановлено до запуска модели")
                 save_json(attempt, {})
 
-            review = review_snapshot(self.remote, mr, refs, brief, self.args.model,
+            review = review_snapshot(self.remote(key[0]), mr, refs, brief, self.args.model,
                                      before_model=reserve_model_call)
             review["has_p0"] = has_p0(review, threads)
             save_json(plan, review)
@@ -302,14 +339,47 @@ class Watcher:
         current = self.api(endpoint)
         if current["state"] != "opened" or current.get("draft") or current.get("diff_refs") != mr["diff_refs"] or current["sha"] != mr["sha"]:
             return
+        still_assigned = self.assigned(current)
         if self.args.publish:
-            roles = {"reviewer": "reviewers", "assignee": "assignees"}
-            fields = roles.values() if self.args.role == "both" else [roles[self.args.role]]
-            still_assigned = any(user["username"] == self.user
-                                 for field in fields for user in current.get(field, []))
             self.publish(endpoint, current, refs, marker_revision, review, tracked, still_assigned)
         plan.replace(report)
         print(f"!{iid} {report}", flush=True)
+        self.approve_if_agreed(endpoint, current, folder, report, self.discussions(endpoint), still_assigned)
+
+    def assigned(self, mr):
+        roles = {"reviewer": "reviewers", "assignee": "assignees"}
+        fields = roles.values() if self.args.role == "both" else [roles[self.args.role]]
+        return any(user["username"] == self.user for field in fields for user in mr.get(field, []))
+
+    def withdraw_stale_approval(self, endpoint, mr, folder):
+        approved = folder / "approved.json"
+        if not self.args.approve or not approved.exists():
+            return
+        if json.loads(approved.read_text()).get("sha") == mr["sha"]:
+            return
+        try:
+            self.api(f"{endpoint}/unapprove", method="POST", data={})
+        except RuntimeError as error:
+            # Not approved any more: the project drops stale approvals itself, or someone removed it
+            print(f"!{mr['iid']}: отзыв одобрения: {error}", flush=True)
+        approved.unlink()
+        print(f"!{mr['iid']} {mr['sha'][:12]}: одобрение прежнего коммита отозвано.", flush=True)
+
+    def approve_if_agreed(self, endpoint, mr, folder, report, threads, assigned):
+        approved = folder / "approved.json"
+        if not (self.args.approve and self.args.publish and assigned):
+            return
+        if mr["state"] != "opened" or mr.get("draft") or mr.get("work_in_progress"):
+            return
+        if approved.exists() and json.loads(approved.read_text()).get("sha") == mr["sha"]:
+            return
+        review = json.loads(report.read_text())
+        if review.get("findings") or self.owned_open(threads):
+            return
+        # sha pins the approval to the reviewed head: GitLab refuses it when the head has moved since
+        self.api(f"{endpoint}/approve", method="POST", data={"sha": mr["sha"]})
+        save_json(approved, {"sha": mr["sha"]})
+        print(f"!{mr['iid']} {mr['sha'][:12]}: одобрено.", flush=True)
 
     def publish(self, endpoint, mr, refs, revision, review, tracked, assigned):
         threads = self.discussions(endpoint)
@@ -359,6 +429,28 @@ class Watcher:
             tracked.touch()
             self.api(f"{endpoint}/discussions", method="POST", data=data)
 
+    def once(self):
+        """One poll, every ready MR reviewed in turn, then exit; 1 when anything failed, for the schedule to count."""
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.lock_path.open("a+") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # A review takes minutes: the previous pass still runs, and this one has nothing to add
+                print("Предыдущий проход ещё работает.", flush=True)
+                return 0
+            assigned = self.candidates()
+            failed = False
+            for key in sorted(assigned.keys() | self.tracked()):
+                if self.stopping.exists():
+                    break
+                try:
+                    self.process(key, key in assigned)
+                except Exception as error:
+                    failed = True
+                    print(f"!{key[1]} ({key[0]}): {error}", flush=True)
+            return 1 if failed else 0
+
     def loop(self):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.lock_path.open("a+") as lock, ThreadPoolExecutor(max_workers=1) as pool:
@@ -367,7 +459,8 @@ class Watcher:
             except BlockingIOError:
                 raise RuntimeError("Мониторинг проекта уже работает") from None
             self.stopping.unlink(missing_ok=True)
-            print(f"PID {os.getpid()}. {self.project['path_with_namespace']}, @{self.user}, {self.args.role}. "
+            scope = "все проекты" if self.project is None else self.project["path_with_namespace"]
+            print(f"PID {os.getpid()}. {scope}, @{self.user}, {self.args.role}. "
                   f"Опрос каждые {POLL_INTERVAL_SECONDS} с. Claude {self.args.model}, effort {REVIEW_EFFORT}. "
                   f"Лимит {REVIEW_LIMIT} ревью на MR, продолжение при P0.", flush=True)
             pending, future, retry_at = {}, None, {}
@@ -378,22 +471,21 @@ class Watcher:
                     next_poll = now + POLL_INTERVAL_SECONDS
                     try:
                         assigned = self.candidates()
-                        tracked = {int(p.parent.name) for p in self.directory.glob("[0-9]*/tracking")}
-                        pending = {iid: iid in assigned for iid in sorted(assigned.keys() | tracked)}
+                        pending = {key: key in assigned for key in sorted(assigned.keys() | self.tracked())}
                     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:
                         print(f"Опрос GitLab: {error}", flush=True)
                 if future is not None and future.done():
                     try:
                         future.result()
                     except Exception as error:
-                        retry_at[iid] = now + 300
-                        print(f"!{iid}: {error}", flush=True)
+                        retry_at[current] = now + 300
+                        print(f"!{current[1]}: {error}", flush=True)
                     future = None
                 if future is None:
                     ready = next((key for key in pending if retry_at.get(key, 0) <= now), None)
                     if ready is not None:
-                        iid = ready
-                        future = pool.submit(self.process, iid, pending.pop(iid))
+                        current = ready
+                        future = pool.submit(self.process, current, pending.pop(current))
                 time.sleep(1)
 
 
@@ -405,13 +497,24 @@ def main():
     parser.add_argument("--model", default="opus", help="Claude model (default: opus)")
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--once", action="store_true",
+                        help="with run: poll once, review what is ready and exit (for a schedule)")
+    parser.add_argument("--all-projects", action="store_true",
+                        help="every project of the user on --host, without a checkout")
+    parser.add_argument("--host", default="gitlab.com", help="GitLab host for --all-projects")
+    parser.add_argument("--approve", action="store_true",
+                        help="with --publish: approve a reviewed head without findings and open threads")
     args = parser.parse_args()
+    if args.approve and not args.publish:
+        parser.error("--approve needs --publish")
     watcher = Watcher(args)
     if args.action == "list":
         for mr in watcher.candidates().values():
             print(f"{mr['web_url']} {mr['title']}")
         return
     if args.action == "run":
+        if args.once:
+            sys.exit(watcher.once())
         watcher.loop()
         return
     watcher.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -426,6 +529,10 @@ def main():
             command = [sys.executable, str(Path(__file__).resolve()), "run",
                        "--user", watcher.user, "--role", args.role,
                        "--output", str(watcher.directory)]
+            if args.all_projects:
+                command.extend(["--all-projects", "--host", args.host])
+            if args.approve:
+                command.append("--approve")
             if args.model:
                 command.extend(["--model", args.model])
             if args.publish:

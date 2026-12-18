@@ -1,0 +1,166 @@
+"""Tests of watch.py against a faked glab API and a faked model; run: python3 -m unittest discover -s tests."""
+import argparse
+import fcntl
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import watch  # noqa: E402
+
+ME = "markeli-reviewer"
+BASE, START = "b" * 40, "c" * 40
+HEAD_A, HEAD_B = "a" * 40, "d" * 40
+ENDPOINT = "projects/1/merge_requests/7"
+
+
+def mr(head, reviewers=(ME,)):
+    return {"iid": 7, "project_id": 1, "state": "opened", "draft": False, "sha": head, "title": "T", "description": "",
+            "web_url": "https://gitlab.com/g/p/-/merge_requests/7", "reviewers": [{"username": r} for r in reviewers],
+            "assignees": [], "diff_refs": {"base_sha": BASE, "start_sha": START, "head_sha": head}}
+
+
+def thread(resolved=False, author=ME):
+    return {"id": "t1", "notes": [{"author": {"username": author}, "system": False, "resolvable": True,
+                                   "resolved": resolved,
+                                   "body": "**[P1] x**\n\n<!-- continuous-code-review:finding:r:0 -->"}]}
+
+
+class FakeGitLab:
+    """Answers glab api calls from the MR and its discussions, and records what is written."""
+
+    def __init__(self, request):
+        self.request = request
+        self.threads = []
+        self.writes = []
+
+    def run(self, *args, cwd=None, input_text=None, timeout=90, output=None):
+        if args[0] != "glab":
+            raise AssertionError(f"unexpected command: {args}")
+        method, path = args[args.index("--method") + 1], args[args.index("--method") + 2]
+        if method != "GET":
+            self.writes.append((method, path, json.loads(input_text) if input_text else None))
+            return "{}"
+        if path == "user":
+            return json.dumps({"username": ME})
+        if path.startswith("merge_requests?"):
+            requested = ME in [r["username"] for r in self.request["reviewers"]]
+            listed = [self.request] if f"reviewer_username={ME}" in path and requested else []
+            return "\n".join(json.dumps(m) for m in listed)
+        if path == ENDPOINT:
+            return json.dumps(self.request)
+        if path.startswith(f"{ENDPOINT}/discussions"):
+            return "\n".join(json.dumps(t) for t in self.threads)
+        if path == "projects/1":
+            return json.dumps({"ssh_url_to_repo": "git@gitlab.com:g/p.git"})
+        raise AssertionError(f"unexpected request: {method} {path}")
+
+
+class OnceTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.gitlab = FakeGitLab(mr(HEAD_A))
+        self.reviews = []
+        patches = [mock.patch.object(watch, "run", self.gitlab.run),
+                   mock.patch.object(watch, "review_snapshot", self.review)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.findings = []
+        self.checks = []
+
+    def review(self, remote, request, refs, discussions, model, before_model):
+        before_model()
+        self.reviews.append(request["sha"])
+        return {"summary": "", "documents": [], "findings": list(self.findings), "threads": list(self.checks)}
+
+    def watcher(self):
+        args = argparse.Namespace(action="run", user=None, role="reviewer", model="opus", publish=True,
+                                  output=self.directory, once=True, all_projects=True, host="gitlab.com", approve=True)
+        return watch.Watcher(args)
+
+    def approvals(self):
+        return [(method, path, data) for method, path, data in self.gitlab.writes if path.endswith("approve")]
+
+    def test_reviews_an_mr_of_any_project_without_a_checkout_and_approves_a_clean_head(self):
+        self.assertEqual(self.watcher().once(), 0)
+
+        self.assertEqual(self.reviews, [HEAD_A])
+        self.assertEqual(self.approvals(), [("POST", f"{ENDPOINT}/approve", {"sha": HEAD_A})])
+        self.assertTrue((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_does_not_approve_a_head_with_findings(self):
+        self.findings = [{"priority": "P1", "title": "Bug", "path": "a.py", "line": 1, "body": "x", "inline": False}]
+
+        self.watcher().once()
+
+        self.assertEqual(self.approvals(), [])
+        self.assertTrue(any(path.endswith("/discussions") for _, path, _ in self.gitlab.writes))
+
+    def test_does_not_approve_twice_or_review_again_the_same_head(self):
+        self.watcher().once()
+        self.watcher().once()
+
+        self.assertEqual(self.reviews, [HEAD_A])
+        self.assertEqual(len(self.approvals()), 1)
+
+    def test_withdraws_the_approval_of_an_older_head_before_anything_else(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B)
+        self.review = mock.Mock(side_effect=RuntimeError("model unavailable"))
+
+        with mock.patch.object(watch, "review_snapshot", self.review):
+            self.assertEqual(self.watcher().once(), 1)
+
+        self.assertEqual(self.approvals()[-1], ("POST", f"{ENDPOINT}/unapprove", {}))
+        self.assertFalse((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_approves_the_stored_review_once_the_owner_resolves_the_open_thread_without_a_model_call(self):
+        self.gitlab.threads = [thread()]
+        self.watcher().once()
+        self.assertEqual(self.approvals(), [])
+
+        self.gitlab.threads = [thread(resolved=True)]
+        self.watcher().once()
+
+        self.assertEqual(self.reviews, [HEAD_A])
+        self.assertEqual(self.approvals(), [("POST", f"{ENDPOINT}/approve", {"sha": HEAD_A})])
+
+    def test_rechecks_its_thread_but_does_not_approve_after_the_request_is_withdrawn(self):
+        self.gitlab.threads = [thread()]
+        (self.directory / "1" / "7").mkdir(parents=True)
+        (self.directory / "1" / "7" / "tracking").touch()
+        self.gitlab.request = mr(HEAD_A, reviewers=())
+        self.checks = [{"id": "t1", "status": "fixed", "evidence": "fixed in a.py"}]
+
+        self.watcher().once()
+
+        self.assertEqual(self.reviews, [HEAD_A])
+        self.assertIn(("PUT", f"{ENDPOINT}/discussions/t1", {"resolved": True}), self.gitlab.writes)
+        self.assertEqual(self.approvals(), [])
+
+    def test_exits_0_at_once_while_another_pass_holds_the_lock(self):
+        watcher = self.watcher()
+        watcher.directory.mkdir(parents=True, exist_ok=True)
+        with watcher.lock_path.open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(watcher.once(), 0)
+
+        self.assertEqual(self.reviews, [])
+
+    def test_does_not_approve_without_the_flag(self):
+        watcher = self.watcher()
+        watcher.args.approve = False
+
+        watcher.once()
+
+        self.assertEqual(self.approvals(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

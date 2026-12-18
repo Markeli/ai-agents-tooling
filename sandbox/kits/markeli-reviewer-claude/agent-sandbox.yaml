@@ -31,4 +31,7 @@ managedSettings: managed-settings.json
 # agent-sandbox schedule start markeli-reviewer
 schedule:
   every: 30
-  command: python3 /etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py run --once --publish
+  # One pass over the MRs that name the service account as a reviewer, in every project; GitHub support comes later
+  command: >-
+    python3 /etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py run --once --publish --approve
+    --all-projects --role reviewer
