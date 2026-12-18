@@ -83,14 +83,14 @@ Functional:
 
    The reviewer gets managed settings of its own on top of the image's: the image ships
    `/etc/claude-code/roles/reviewer.json` (`sandbox/image/roles/reviewer.json`) with `permissions.deny` for
-   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox reviewer
-   start` copies it with `sbx exec markeli-reviewer sudo install …` to `/etc/claude-code/managed-settings.d/50-reviewer.json`
-   before loading the job (a kit install hook was the first idea, but sbx doesn't document the hook's user or the
-   `files` schema; `sbx exec` is known to work). Claude Code merges that drop-in directory after `managed-settings.json`
-   (checked with 2.1.306: a deny rule in a drop-in blocked its command under `--dangerously-skip-permissions`), so the
-   rules apply to every `claude` process in the reviewer sandbox, the watcher's `claude -p` runs included, and can't be
-   overridden by user, project or command-line settings. The bot's sandbox has no drop-in and keeps pushing and
-   committing.
+   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox
+   reviewer start` copies it with `sbx exec markeli-reviewer sudo install …` to
+   `/etc/claude-code/managed-settings.d/50-reviewer.json` before loading the job (a kit install hook was the first
+   idea, but sbx doesn't document the hook's user or the `files` schema; `sbx exec` is known to work). Claude Code
+   merges that drop-in directory after `managed-settings.json` (checked with 2.1.306: a deny rule in a drop-in blocked
+   its command under `--dangerously-skip-permissions`), so the rules apply to every `claude` process in the reviewer
+   sandbox, the watcher's `claude -p` runs included, and can't be overridden by user, project or command-line
+   settings. The bot's sandbox has no drop-in and keeps pushing and committing.
 4. The review skill reviews every repository the reviewer can reach: on GitHub the repositories of the App's
    installation (`GET /installation/repositories`), on GitLab the MRs that name it as a reviewer in any project
    (`GET /merge_requests?scope=all&state=opened&reviewer_username=markeli-reviewer`). It clones a repository into its
