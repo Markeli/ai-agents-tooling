@@ -100,15 +100,27 @@ Functional:
      set by anyone else is ignored.
    On GitLab it takes an open, non-draft MR whose reviewers include the reviewer's own user (the `reviewer` role of
    #64, with the service account as the user). Once taken, a PR/MR stays tracked for the reviewer's own threads as in
-   #64, also after the label or the reviewer assignment is removed, but gets no new reviews.
+   #64, also after the request is withdrawn (the label or the reviewer assignment removed): on each new head it
+   re-checks only its open threads, within the same run budget, and replies in them, but doesn't review the whole
+   change and doesn't approve. It reviews and may approve again once it is requested again.
 5. The skill approves when it agrees: the review of the current head commit has no findings and none of the
-   reviewer's own threads is open.
+   reviewer's own threads is open. The decision is made from the stored result of that head's review and the threads'
+   current state, without a model call: when GitHub doesn't let the App resolve a thread whose fix it confirmed and the
+   owner resolves it by hand, the next run approves the same head if nothing else is open and the request still
+   stands.
    - GitHub: `POST /repos/{owner}/{repo}/pulls/{n}/reviews` with `event: APPROVE` and `commit_id` set to the reviewed
      head; GitLab: `POST /projects/:id/merge_requests/:iid/approve` with `sha` set to the reviewed head.
    - No second approval of a head it has already approved.
-   - When a later head gets findings after an approval: on GitLab `unapprove`; on GitHub a `COMMENT` review that says
-     the approval of `<sha>` no longer holds, and a dismissal of its own approval (`PUT .../reviews/{id}/dismissals`)
-     when GitHub allows one.
+   - An approval covers only the head it names. As soon as a run sees a newer head than the one it approved, it
+     withdraws the approval before anything else, whether or not it can review the new head (budget spent, model
+     unavailable, request withdrawn): on GitLab `unapprove`; on GitHub a dismissal of its own approval
+     (`PUT .../reviews/{id}/dismissals`) when GitHub allows one, otherwise a `COMMENT` review that says the approval
+     of `<sha>` doesn't cover `<new sha>`. It approves the new head only after reviewing it.
+   - The reviewer's withdrawal can come up to one tick late or fail, so a repository where its approval counts must
+     also have the platform drop stale approvals: GitHub "Dismiss stale pull request approvals when new commits are
+     pushed" (branch protection or ruleset), GitLab "Remove all approvals when commits are added to the source
+     branch". That setting is the guarantee and the withdrawal the second line; where the approval doesn't count,
+     the withdrawal alone keeps the PR/MR from showing a stale approval.
 6. The reviewer never requests changes, merges, pushes, closes, labels or changes reviewers. Its findings stay comments.
 7. `sandbox/image/watch-pr/authors` lists `github.com markeli-reviewer[bot]` and `gitlab.com markeli-reviewer`, so the
    reviewer's comments, replies and reviews wake the bot's `watch-pr`. `rules/source-control.md` tells the bot to
@@ -170,6 +182,22 @@ Scenario: An approval stops holding
   Given markeli-reviewer approved head A of an MR
   When head B gets a finding
   Then the reviewer unapproves the MR and posts the finding
+
+Scenario: An approval is withdrawn even when the new head can't be reviewed
+  Given markeli-reviewer approved head A of an MR and its run budget for the MR is spent
+  When head B is pushed
+  Then the next run unapproves the MR without calling the model
+
+Scenario: A thread resolved by the owner unblocks the approval
+  Given the reviewer confirmed the fix of its finding on head B but couldn't resolve the thread
+  When the owner resolves the thread
+  Then the next run approves head B without calling the model
+
+Scenario: A withdrawn request
+  Given the reviewer has an open thread on a PR and the owner removes the "agent-review" label
+  When head C fixes the finding
+  Then the reviewer confirms the fix in its thread
+  And it doesn't approve the PR
 ```
 
 ## Contracts
@@ -280,7 +308,8 @@ GitHub App (personal account → Settings → Developer settings → GitHub Apps
   echo 'export AGENT_REVIEWER_GITHUB_INSTALLATION_ID=<installation id>' >> ~/.zshrc
   ```
 
-- In each repository's settings decide whether the App's approval counts (Rules or branch protection).
+- In each repository's settings decide whether the App's approval counts (Rules or branch protection). If it does,
+  turn on "Dismiss stale pull request approvals when new commits are pushed" there too (requirement 5).
 
 GitLab service account `markeli-reviewer`:
 
@@ -290,3 +319,6 @@ GitLab service account `markeli-reviewer`:
   ```bash
   security add-generic-password -a "$USER" -s agent/reviewer-gitlab -w '<token>'
   ```
+
+- In a project where its approval counts, turn on "Remove all approvals when commits are added to the source branch"
+  (requirement 5).
