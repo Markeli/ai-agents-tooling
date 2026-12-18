@@ -28,7 +28,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 	}
 
 	[Fact]
-	public async Task Asks_for_the_installation_token_with_only_the_reviewers_permissions()
+	public async Task Asks_for_the_installation_token_with_the_apps_own_permissions()
 	{
 		_handler.Respond("POST /app/installations/456/access_tokens", HttpStatusCode.Created, """{"token": "ghs_abc"}""");
 
@@ -40,9 +40,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 		request.Headers["Accept"].Should().Be("application/vnd.github+json");
 		request.Headers["X-GitHub-Api-Version"].Should().Be("2022-11-28");
 		request.Headers["User-Agent"].Should().StartWith("agent-sandbox/");
-		JsonDocument.Parse(request.Body).RootElement.GetProperty("permissions").EnumerateObject()
-			.Select(p => $"{p.Name}={p.Value.GetString()}")
-			.Should().BeEquivalentTo("pull_requests=write", "contents=read", "issues=read", "checks=read", "metadata=read");
+		request.Body.Should().BeEmpty("the App's registration sets its permissions");
 	}
 
 	[Fact]

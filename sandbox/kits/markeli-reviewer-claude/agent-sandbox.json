@@ -1,0 +1,34 @@
+{
+  "name": "markeli-reviewer",
+  "workspace": "~/.local/share/agent-sandbox/reviewer",
+  "secrets": [
+    {
+      "service": "github",
+      "type": "github-app",
+      "item": "agent/reviewer-github-app",
+      "refresh": "50m",
+      "prompt": "The reviewer posts on GitHub as an App of its own (docs/specs/2026-12-18-reviewer-bot.md, Appendix).",
+      "app": {
+        "name": "markeli-reviewer",
+        "url": "https://github.com/Markeli/ai-agents-tooling",
+        "permissions": {
+          "pull_requests": "write",
+          "contents": "read",
+          "issues": "read",
+          "checks": "read"
+        }
+      }
+    },
+    {
+      "service": "gitlab",
+      "type": "keychain",
+      "item": "agent/reviewer-gitlab",
+      "prompt": "The reviewer posts on GitLab as a service account: Developer role in the projects to review, a personal access token with the api scope (docs/specs/2026-12-18-reviewer-bot.md, Appendix)."
+    }
+  ],
+  "managedSettings": "managed-settings.json",
+  "schedule": {
+    "every": 30,
+    "command": "python3 /etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py run --once --publish"
+  }
+}

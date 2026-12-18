@@ -4,10 +4,10 @@ using AgentSandbox.Mcp;
 namespace AgentSandbox;
 
 /// <summary>
-/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--direct | --direct-repo] [--name NAME] [PATH] [-- AGENT_ARGS]</c>,
-/// plus <c>agent-sandbox help</c>, <c>agent-sandbox mcp setup grafana --url URL [...]</c>, <c>agent-sandbox reviewer
-/// start|stop|status|tick</c> and <c>agent-sandbox github-app-token</c>; turns it into the options of the launcher, the
-/// setup or the reviewer and runs it.
+/// The command line: <c>agent-sandbox [--no-attach] [--recreate] [--yes] [--force-pull] [--kit KIT] [--direct |
+/// --direct-repo | --no-workspace] [--name NAME] [PATH] [-- AGENT_ARGS]</c>, plus <c>agent-sandbox help</c>,
+/// <c>agent-sandbox mcp setup grafana --url URL [...]</c>, <c>agent-sandbox schedule start|stop|status|ls|tick</c> and
+/// <c>agent-sandbox github-app-token</c>; turns it into the options of the launcher, the setup or the schedule and runs it.
 /// </summary>
 internal sealed class LauncherCommand
 {
@@ -44,6 +44,18 @@ internal sealed class LauncherCommand
 		Arity = ArgumentArity.Zero,
 	};
 
+	private readonly Option<string> _kit = new("--kit")
+	{
+		Description = "The embedded kit to create the sandbox from (default markeli-agent-claude); its agent-sandbox.json "
+			+ "names its secrets, asked for while the sandbox is created",
+	};
+
+	private readonly Option<bool> _noWorkspace = new("--no-workspace")
+	{
+		Description = "Create the sandbox without a path: nothing on the Mac is mounted",
+		Arity = ArgumentArity.Zero,
+	};
+
 	private readonly Option<bool> _directRepo = new("--direct-repo")
 	{
 		Description = "Mount PATH directly even inside a git repository: the sandbox can write its .git, which git on the "
@@ -58,10 +70,9 @@ internal sealed class LauncherCommand
 
 	private readonly Argument<string> _path = new("PATH")
 	{
-		Description = "The repository or a directory inside it, or with --direct any directory "
-			+ "(write ./help or ./mcp for a directory named help or mcp)",
+		Description = "The repository or a directory inside it, or with --direct any directory; default: the kit's "
+			+ "workspace, or the current directory (write ./help, ./mcp or ./schedule for a directory of that name)",
 		Arity = ArgumentArity.ZeroOrOne,
-		DefaultValueFactory = _ => ".",
 	};
 
 	private readonly RootCommand _root;
@@ -69,19 +80,19 @@ internal sealed class LauncherCommand
 	private LauncherCommand(
 		Func<LauncherOptions, CancellationToken, Task<int>> run,
 		Func<GrafanaSetupOptions, CancellationToken, Task<int>> setupGrafana,
-		ReviewerHandlers? reviewer,
+		ToolHandlers? handlers,
 		IReadOnlyList<string> agentArguments,
 		TextWriter output)
 	{
 		RejectOptionsAsValues();
 		_root = new RootCommand(
-			"Creates (once) and attaches to a sandbox for a repository (a clone) or a directory (mounted directly), "
-			+ "running the agent as markeli-agent. "
-			+ "Arguments after -- go to the agent.")
+			"Creates (once) from a kit and attaches to a sandbox for a repository (a clone), a directory (mounted "
+			+ "directly) or nothing, running the agent as markeli-agent. Arguments after -- go to the agent.")
 		{
-			_noAttach, _recreate, _yes, _forcePull, _direct, _directRepo, _name, _path, CreateHelpCommand(output),
-			CreateMcpCommand(setupGrafana, agentArguments), CreateReviewerCommand(reviewer, agentArguments),
-			CreateAppTokenCommand(reviewer, agentArguments),
+			_noAttach, _recreate, _yes, _forcePull, _kit, _direct, _directRepo, _noWorkspace, _name, _path,
+			CreateHelpCommand(output),
+			CreateMcpCommand(setupGrafana, agentArguments), CreateScheduleCommand(handlers, agentArguments),
+			CreateAppTokenCommand(handlers, agentArguments),
 		};
 		_root.SetAction((result, cancellationToken) => run(ToOptions(result, agentArguments), cancellationToken));
 	}
@@ -100,13 +111,13 @@ internal sealed class LauncherCommand
 		TextWriter output,
 		TextWriter error,
 		CancellationToken cancellationToken,
-		ReviewerHandlers? reviewer = null)
+		ToolHandlers? handlers = null)
 	{
 		var separator = Array.IndexOf(args, Separator);
 		var own = separator < 0 ? args : args[..separator];
 		var agentArguments = separator < 0 ? [] : args[(separator + 1)..];
 
-		var command = new LauncherCommand(run, setupGrafana, reviewer, agentArguments, output);
+		var command = new LauncherCommand(run, setupGrafana, handlers, agentArguments, output);
 
 		// A repository path starting with @ is a path, not a response file
 		var parsed = command._root.Parse(own, new ParserConfiguration { ResponseFileTokenReplacer = null });
@@ -149,9 +160,17 @@ internal sealed class LauncherCommand
 			throw new LauncherException("--name must not be empty; omit --name to use the name derived from PATH");
 		}
 
+		if (result.GetValue(_noWorkspace)
+			&& (result.GetValue(_path) is not null || result.GetValue(_direct) || result.GetValue(_directRepo)))
+		{
+			throw new LauncherException("--no-workspace takes no PATH, --direct or --direct-repo");
+		}
+
 		return new LauncherOptions
 		{
-			Path = result.GetValue(_path) ?? ".",
+			Path = result.GetValue(_path),
+			Kit = result.GetValue(_kit),
+			NoWorkspace = result.GetValue(_noWorkspace),
 			Name = name,
 			NoAttach = result.GetValue(_noAttach),
 			Recreate = result.GetValue(_recreate),
@@ -167,6 +186,7 @@ internal sealed class LauncherCommand
 	// "--recreate", and a mistyped --flag would become the repository path
 	private void RejectOptionsAsValues()
 	{
+		RejectOptionAsValue(_kit);
 		_name.Validators.Add(result =>
 		{
 			if (result.Tokens.FirstOrDefault()?.Value is { } value && value.StartsWith('-'))
@@ -252,93 +272,75 @@ internal sealed class LauncherCommand
 		};
 	}
 
-	// agent-sandbox reviewer start|stop|status|tick: the reviewer bot (docs/specs/2026-12-18-reviewer-bot.md)
-	private static Command CreateReviewerCommand(ReviewerHandlers? handlers, IReadOnlyList<string> agentArguments)
+	// agent-sandbox schedule start|stop|status|ls|tick: a command run in a sandbox by launchd
+	private static Command CreateScheduleCommand(ToolHandlers? handlers, IReadOnlyList<string> agentArguments)
 	{
-		var workspace = new Option<string>("--workspace")
-		{
-			Description = "The reviewer's directory on the Mac, outside any git repository "
-				+ "(default ~/.local/share/agent-sandbox/reviewer)",
-		};
-		var noWorkspace = new Option<bool>("--no-workspace")
-		{
-			Description = "Keep everything inside the sandbox: nothing on the Mac is writable from it, a recreate loses it",
-			Arity = ArgumentArity.Zero,
-		};
-		var recreate = new Option<bool>("--recreate")
-		{
-			Description = "Remove and recreate the reviewer's sandbox, e.g. to switch between the two modes",
-			Arity = ArgumentArity.Zero,
-		};
-		var yes = new Option<bool>("--yes") { Description = "With --recreate, skip the confirmation of sbx rm", Arity = ArgumentArity.Zero };
-		var forcePull = new Option<bool>("--force-pull")
-		{
-			Description = "When the sandbox is created, pull its image even if there is a local copy",
-			Arity = ArgumentArity.Zero,
-		};
-		RejectOptionAsValue(workspace);
+		Argument<string> Sandbox() => new("SANDBOX") { Description = "The sandbox's name" };
 
+		var every = new Option<int?>("--every") { Description = "Seconds between runs (default: the sandbox kit's)" };
+		var startName = Sandbox();
 		var start = new Command(
-			"start", "Create the reviewer's sandbox if needed and load the launchd job that runs the review every 30 s")
+			"start",
+			"Run a command in the sandbox every --every seconds through launchd: the command after --, or the one its kit "
+			+ "names; replaces an earlier schedule of the sandbox")
 		{
-			workspace, noWorkspace, recreate, yes, forcePull,
+			startName, every,
 		};
-		start.SetAction((result, cancellationToken) =>
-		{
-			RejectAgentArguments(agentArguments, "reviewer");
-			if (result.GetValue(workspace) is not null && result.GetValue(noWorkspace))
-			{
-				throw new LauncherException("--workspace and --no-workspace exclude each other");
-			}
+		start.SetAction((result, cancellationToken) => Required(handlers).Start(
+			new ScheduleStartOptions(
+				result.GetRequiredValue(startName),
+				result.GetValue(every),
+				agentArguments.Count > 0 ? string.Join(' ', agentArguments) : null),
+			cancellationToken));
 
-			return Required(handlers).Start(
-				new ReviewerStartOptions
-				{
-					Workspace = result.GetValue(workspace),
-					NoWorkspace = result.GetValue(noWorkspace),
-					Recreate = result.GetValue(recreate),
-					Yes = result.GetValue(yes),
-					ForcePull = result.GetValue(forcePull),
-				},
-				cancellationToken);
+		var stopName = Sandbox();
+		var stop = new Command("stop", "Unload the sandbox's launchd job and remove it; the sandbox is kept") { stopName };
+		stop.SetAction((result, cancellationToken) =>
+		{
+			RejectAgentArguments(agentArguments, "schedule stop");
+			return Required(handlers).Stop(result.GetRequiredValue(stopName), cancellationToken);
 		});
 
-		var stop = new Command("stop", "Unload the launchd job; the sandbox is kept");
-		stop.SetAction((_, cancellationToken) =>
+		var statusName = Sandbox();
+		var status = new Command("status", "Whether the job is loaded, the last run, failed runs in a row, the log's last lines")
 		{
-			RejectAgentArguments(agentArguments, "reviewer");
-			return Required(handlers).Stop(cancellationToken);
-		});
-
-		var status = new Command("status", "Show whether the job is loaded, the last run and the log's last lines");
-		status.SetAction((_, cancellationToken) =>
-		{
-			RejectAgentArguments(agentArguments, "reviewer");
-			return Required(handlers).Status(cancellationToken);
-		});
-
-		var directory = new Option<string>("--directory")
-		{
-			Description = "The skill's directory inside the sandbox",
-			Required = true,
+			statusName,
 		};
+		status.SetAction((result, cancellationToken) =>
+		{
+			RejectAgentArguments(agentArguments, "schedule status");
+			return Required(handlers).Status(result.GetRequiredValue(statusName), cancellationToken);
+		});
+
+		var list = new Command("ls", "The scheduled sandboxes");
+		list.SetAction((_, cancellationToken) =>
+		{
+			RejectAgentArguments(agentArguments, "schedule ls");
+			return Required(handlers).List(cancellationToken);
+		});
+
+		var tickName = Sandbox();
+		var directory = new Option<string>("--directory") { Description = "Where the command runs in the sandbox", Required = true };
+		var command = new Option<string>("--command") { Description = "The shell command", Required = true };
 		RejectOptionAsValue(directory);
-		var tick = new Command("tick", "One review pass in the sandbox; run by launchd") { directory };
+		var tick = new Command("tick", "One run; launchd runs it") { tickName, directory, command };
 		tick.Hidden = true;
 		tick.SetAction((result, cancellationToken) =>
 		{
-			RejectAgentArguments(agentArguments, "reviewer");
-			return Required(handlers).Tick(result.GetRequiredValue(directory), cancellationToken);
+			RejectAgentArguments(agentArguments, "schedule tick");
+			return Required(handlers).Tick(
+				result.GetRequiredValue(tickName), result.GetRequiredValue(directory), result.GetRequiredValue(command),
+				cancellationToken);
 		});
 
-		return new Command("reviewer", "The reviewer bot: one sandbox for all repositories, run by launchd")
+		return new Command("schedule", "Run commands in sandboxes on a schedule, through launchd")
 		{
-			start, stop, status, tick,
+			start, stop, status, list, tick,
 		};
 	}
 
-	// agent-sandbox github-app-token: run by sbx for the reviewer's github secret
-	private static Command CreateAppTokenCommand(ReviewerHandlers? handlers, IReadOnlyList<string> agentArguments)
+	// agent-sandbox github-app-token: run by sbx for a kit's github-app secret
+	private static Command CreateAppTokenCommand(ToolHandlers? handlers, IReadOnlyList<string> agentArguments)
 	{
 		var appId = new Option<string>("--app-id") { Description = "The GitHub App's ID", Required = true };
 		var installationId = new Option<string>("--installation-id") { Description = "The installation's ID", Required = true };
@@ -376,8 +378,8 @@ internal sealed class LauncherCommand
 		}
 	}
 
-	private static ReviewerHandlers Required(ReviewerHandlers? handlers) =>
-		handlers ?? throw new LauncherException("the reviewer commands aren't available here");
+	private static ToolHandlers Required(ToolHandlers? handlers) =>
+		handlers ?? throw new LauncherException("this command isn't available here");
 
 	// The same text as --help, for people who type the command first
 	private Command CreateHelpCommand(TextWriter output)
@@ -388,10 +390,11 @@ internal sealed class LauncherCommand
 	}
 }
 
-/// <summary>What the reviewer's commands run (<c>agent-sandbox reviewer …</c>, <c>agent-sandbox github-app-token</c>).</summary>
-internal sealed record ReviewerHandlers(
-	Func<ReviewerStartOptions, CancellationToken, Task<int>> Start,
-	Func<CancellationToken, Task<int>> Stop,
-	Func<CancellationToken, Task<int>> Status,
-	Func<string, CancellationToken, Task<int>> Tick,
+/// <summary>What the schedule and github-app-token commands run.</summary>
+internal sealed record ToolHandlers(
+	Func<ScheduleStartOptions, CancellationToken, Task<int>> Start,
+	Func<string, CancellationToken, Task<int>> Stop,
+	Func<string, CancellationToken, Task<int>> Status,
+	Func<CancellationToken, Task<int>> List,
+	Func<string, string, string, CancellationToken, Task<int>> Tick,
 	Func<GitHubAppTokenOptions, CancellationToken, Task<int>> AppToken);

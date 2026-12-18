@@ -2,7 +2,8 @@
 
 - Status: Approved
 - Date: 2026-12-18
-- ADRs: [0006](../adr/0006-give-the-reviewer-bot-its-own-github-app.md) (introduced)
+- ADRs: [0006](../adr/0006-give-the-reviewer-bot-its-own-github-app.md),
+  [0007](../adr/0007-describe-agents-as-kits-and-schedule-them-generically.md) (introduced)
 - Depends on: [#64](https://github.com/Markeli/ai-agents-tooling/pull/64), the `continious-code-review` skill;
   [#10](https://github.com/Markeli/ai-agents-tooling/issues/10), direct-mode sandboxes (only for a workspace on the Mac)
 
@@ -22,8 +23,10 @@ it agrees with the change; whether that approval counts for merging is set by th
 
 In scope:
 
-- `agent-sandbox reviewer`: one reviewer sandbox with the reviewer's secrets and kit, run every 30 seconds by a
-  `launchd` job; a command that mints a GitHub App installation token for `sbx secret set --command`.
+- `agent-sandbox`, generic (ADR 0007): sandboxes from any embedded kit (`--kit`, `--no-workspace`), whose
+  `agent-sandbox.json` names the secrets set up while the sandbox is created and its managed settings;
+  `agent-sandbox schedule` to run a command in a sandbox every N seconds through `launchd`; a command that mints a
+  GitHub App installation token for `sbx secret set --command`. Nothing in it is specific to the reviewer.
 - `sandbox/kits/markeli-reviewer-claude/`: an sbx kit for the reviewer; the bot's kit
   `markeli-claude` is renamed `markeli-agent-claude` to match (Makefile, README, `agent-sandbox` and its tests).
 - The review skill from #64: GitHub support, all repositories the reviewer can see, a single pass per run
@@ -44,39 +47,32 @@ Out of scope (non-goals):
 
 Functional:
 
-1. `agent-sandbox reviewer start` creates (once) the reviewer sandbox `markeli-reviewer` and installs and loads the
-   `launchd` job of requirement 8. The sandbox is created like the bot's (same image), but:
-   - with a workspace on the Mac (the default): in direct mode (#10) over a directory of its own, by default
-     `~/.local/share/agent-sandbox/reviewer/` (`--workspace DIR` for another one, which must exist and must not be
-     inside a git repository); the skill keeps its clones of the reviewed repositories, its state and its reports there,
-     so they survive a recreate and can be read on the Mac; never over the owner's working trees;
-   - or without one (`--no-workspace`): `sbx create` with no path, and the skill keeps the same files in the
-     sandbox's own file system, under `/home/agent/reviewer/`; nothing on the Mac is writable from the sandbox, and
-     a recreate loses the clones (fetched again), the state (PRs/MRs may be reviewed again) and the reports;
-   - with the kit `markeli-reviewer-claude` (requirement 3) instead of `markeli-agent-claude`;
-   - with two sandbox-scoped secrets instead of the bot's:
-     - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
-       agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
-       (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
-     - `gitlab`: `--command` with the Keychain lookup of `agent/reviewer-gitlab`, like the bot's secrets.
+1. The reviewer is a kit, and the commands that use it are generic (ADR 0007; changed during implementation, at the
+   owner's request, from reviewer-specific `agent-sandbox reviewer start|stop|status`):
 
-   Before anything else `start` makes sure the App and the service account are set up, and asks in the terminal for
-   what is missing (changed during implementation, at the owner's request: a setup wizard instead of steps by hand):
-   - the App ID, after printing a link that creates the App with its permissions filled in (GitHub's URL parameters
-     for registering an App); it is saved in `~/.config/agent-sandbox/reviewer.json`;
-   - the path to the App's `.pem`, stored base64-encoded in the Keychain through `security -i` (the value never
-     appears in a process's arguments), and the file deleted if the owner agrees;
-   - the installation ID, found with the App's JWT (`GET /app/installations`): one is taken, several are offered, none
-     waits for the owner to install the App; saved with the App ID;
-   - the service account's token, read without echo and stored in the Keychain.
+   ```bash
+   agent-sandbox --kit markeli-reviewer-claude [--no-workspace] [--recreate]   # create the sandbox, ask for secrets
+   agent-sandbox schedule start markeli-reviewer                               # run the kit's command every 30 s
+   ```
 
-   `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` still override the saved ids. The ids
-   are written into the secret's command, so the `launchd` job doesn't need them. Without a terminal, a missing piece
-   stops `start` before `sbx create` with what is missing.
-   `start --recreate [--yes] [--force-pull]` replaces the sandbox as `--recreate` does for the bot's, and is how the
-   reviewer moves between the two modes; `start` on an existing sandbox made the other way stops and says so.
-   `agent-sandbox reviewer stop` unloads the job and leaves the sandbox; `agent-sandbox reviewer status` shows whether
-   the job is loaded, the last run's time and exit code, the count of failed runs in a row and the log's last lines.
+   `agent-sandbox --kit <kit>` reads the kit's `agent-sandbox.json` (requirement 3). Without a PATH it takes the kit's
+   name (`markeli-reviewer`) and workspace (`~/.local/share/agent-sandbox/reviewer/`, made if needed and mounted in
+   direct mode, #10; never the owner's working trees), or with `--no-workspace` no path at all (`sbx create` without
+   one: nothing on the Mac is writable from the sandbox, and a recreate loses the clones, the state and the reports).
+   While the sandbox is created it sets up the kit's secrets, asking in the terminal for what is missing:
+   - a `github-app` secret: a link that registers the App with the kit's settings filled in (GitHub's URL parameters),
+     the App ID, the path to the `.pem` (stored base64-encoded in the Keychain through `security -i`, so the value
+     never appears in a process's arguments; the file deleted if the owner agrees), and the installation, found with
+     the App's JWT (`GET /app/installations`: one is taken, several are offered, none waits for the install). The ids
+     are saved in `~/.config/agent-sandbox/github-apps.json` and written into the secret's command,
+     `'<agent-sandbox>' github-app-token --app-id … --installation-id … --key-item …` with `--refresh 50m`, where
+     `<agent-sandbox>` is the dotnet tool shim (sbx runs command secrets from a temporary directory and wants an
+     absolute helper path);
+   - a `keychain` secret: the value, read without echo.
+
+   Without a terminal a missing secret stops before `sbx create`, and before `sbx rm` with `--recreate`. After `sbx
+   create` it installs the kit's managed settings. `--recreate` pauses the sandbox's schedule before removing it and
+   loads it again after the managed settings are in.
 2. `agent-sandbox github-app-token --app-id <id> --installation-id <id> --key-item <item>` prints a GitHub App
    installation token and nothing else on stdout:
    - reads the private key from the Keychain item, which holds the PEM file base64-encoded so that the value is one
@@ -91,16 +87,17 @@ Functional:
    fetches PR/MR heads with git over SSH as #64 does, incrementally. It leaves out the Plannotator port. A kit of its
    own lets the reviewer drop the SSH agent later without touching the bot's kit.
 
-   The reviewer gets managed settings of its own on top of the image's: the image ships
-   `/etc/claude-code/roles/reviewer.json` (`sandbox/image/roles/reviewer.json`) with `permissions.deny` for
-   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox
-   reviewer start` copies it with `sbx exec markeli-reviewer sudo install …` to
-   `/etc/claude-code/managed-settings.d/50-reviewer.json` before loading the job (a kit install hook was the first
-   idea, but sbx doesn't document the hook's user or the `files` schema; `sbx exec` is known to work). Claude Code
-   merges that drop-in directory after `managed-settings.json` (checked with 2.1.306: a deny rule in a drop-in blocked
-   its command under `--dangerously-skip-permissions`), so the rules apply to every `claude` process in the reviewer
-   sandbox, the watcher's `claude -p` runs included, and can't be overridden by user, project or command-line
-   settings. The bot's sandbox has no drop-in and keeps pushing and committing.
+   The kit's `agent-sandbox.json` (read by agent-sandbox only; sbx reads `spec.yaml`) names the sandbox
+   `markeli-reviewer`, its workspace, its secrets (`github`: a GitHub App `markeli-reviewer` with Pull requests write,
+   Contents, Issues and Checks read; `gitlab`: the service account's token), its managed settings and its schedule
+   (every 30 seconds, one pass of the review skill). The kit's `managed-settings.json` denies `Bash(git push*)`,
+   `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`; agent-sandbox installs it with `sbx exec … sudo
+   install` as `/etc/claude-code/managed-settings.d/50-markeli-reviewer-claude.json` (a kit install hook was the first
+   idea, but sbx doesn't document the hook's user or the `files` schema). Claude Code merges that directory after
+   `managed-settings.json` (checked with 2.1.306: a deny rule in a drop-in blocked its command under
+   `--dangerously-skip-permissions`), so the rules apply to every `claude` process in the reviewer sandbox, the
+   watcher's `claude -p` runs included, and can't be overridden by user, project or command-line settings. The bot's
+   sandbox has no drop-in and keeps pushing and committing.
 4. The review skill reviews every repository the reviewer can reach: on GitHub the repositories of the App's
    installation (`GET /installation/repositories`), on GitLab the MRs that name it as a reviewer in any project
    (`GET /merge_requests?scope=all&state=opened&reviewer_username=markeli-reviewer`). It clones a repository into its
@@ -137,17 +134,21 @@ Functional:
    reviewer's comments, replies and reviews wake the bot's `watch-pr`. `rules/source-control.md` tells the bot to
    answer every reviewer thread in place: fix it, or say why not. The reviewer is a reviewer, not the owner: it can't
    widen the task, and when the two disagree the bot asks the owner instead of following either side.
-8. A `launchd` user agent, `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.reviewer.plist`, runs
-   `<agent-sandbox> reviewer tick` every 30 seconds (`StartInterval`), logging to
-   `~/Library/Logs/agent-sandbox/reviewer.log`. `tick`:
-   - runs `sbx exec markeli-reviewer python3 <skill>/scripts/watch.py run --once --publish` in the reviewer's
-     directory (the workspace, or `/home/agent/reviewer/` without one); `sbx exec` starts a stopped sandbox first;
-   - `run --once` polls once, works through what is ready and exits; when another run still holds the skill's lock
-     (a review takes minutes), it exits 0 at once, so ticks never pile up;
-   - records the exit code; after three failed runs in a row it shows a macOS notification (`osascript -e 'display
-     notification …'`) with the log's path, once until a run succeeds again.
-   A crash of the skill, a stopped sandbox or a restarted Mac costs at most one tick: there is no long-running process
-   inside the sandbox to lose. The skill's state stays in the reviewer's directory between runs.
+8. `agent-sandbox schedule start <sandbox> [--every SECONDS] [-- COMMAND]` loads the `launchd` user agent
+   `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.<sandbox>.plist`; without `--every` and a command
+   it takes the ones of the kit the sandbox was created from (the kit path `sbx inspect` lists). Every `StartInterval`
+   seconds it runs `<agent-sandbox> schedule tick`, logging to `~/Library/Logs/agent-sandbox/<sandbox>.log`. `tick`:
+   - restores the bot's SSH agent, which a restart leaves gone while its socket file stays;
+   - runs the command with `sbx exec` in the sandbox's working directory (its workspace, or `/home/agent/workspace`
+     without one); `sbx exec` starts a stopped sandbox first;
+   - for the reviewer, `run --once` polls once, works through what is ready and exits; when another run still holds
+     the skill's lock (a review takes minutes), it exits 0 at once; launchd doesn't start a job again while it runs;
+   - records the exit code; after three failed runs in a row it shows a macOS notification with the log's path, once
+     until a run succeeds again.
+   `schedule stop` unloads the job, checks it is gone (or fails and keeps the file) and removes its file; `schedule
+   status` shows whether it is loaded, the last run, the failed runs in a row and the log's last lines (control
+   characters as `?`); `schedule ls` lists the jobs. A crash of the command, a stopped sandbox or a restarted Mac costs
+   at most one interval.
 
 Non-functional:
 
@@ -216,33 +217,47 @@ Scenario: A withdrawn request
 Command line:
 
 ```text
-agent-sandbox reviewer start [--workspace DIR | --no-workspace] [--recreate] [--yes] [--force-pull]
-agent-sandbox reviewer stop
-agent-sandbox reviewer status
-agent-sandbox reviewer tick                    # run by launchd
+agent-sandbox [--kit KIT] [--direct | --direct-repo | --no-workspace] [--recreate] [--yes] [--force-pull]
+              [--name NAME] [PATH]
+agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]
+agent-sandbox schedule stop|status SANDBOX
+agent-sandbox schedule ls
+agent-sandbox schedule tick SANDBOX --directory DIR --command COMMAND        # run by launchd
 agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM
+```
+
+Kit profile, `sandbox/kits/<kit>/agent-sandbox.json`:
+
+```json
+{
+  "name": "markeli-reviewer",
+  "workspace": "~/.local/share/agent-sandbox/reviewer",
+  "secrets": [
+    {"service": "github", "type": "github-app", "item": "agent/reviewer-github-app", "refresh": "50m", "prompt": "…",
+     "app": {"name": "markeli-reviewer", "url": "…", "permissions": {"pull_requests": "write", "contents": "read"}}},
+    {"service": "gitlab", "type": "keychain", "item": "agent/reviewer-gitlab", "prompt": "…"}
+  ],
+  "managedSettings": "managed-settings.json",
+  "schedule": {"every": 30, "command": "python3 …/watch.py run --once --publish"}
+}
 ```
 
 Host configuration:
 
-| Name                                    | Where       | Value                                       |
-|-----------------------------------------|-------------|---------------------------------------------|
-| `AppId`, `InstallationId`               | config file | the App's ids, written by `reviewer start`  |
-| `AGENT_REVIEWER_GITHUB_APP_ID`          | environment | optional, overrides `AppId`                 |
-| `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` | environment | optional, overrides `InstallationId`        |
-| `agent/reviewer-github-app`             | Keychain    | the App's private key, base64-encoded PEM   |
-| `agent/reviewer-gitlab`                 | Keychain    | the service account's personal access token |
-
-The config file is `~/.config/agent-sandbox/reviewer.json` (`$XDG_CONFIG_HOME/agent-sandbox/reviewer.json`).
+| Name                                       | Where    | Value                                                 |
+|--------------------------------------------|----------|-------------------------------------------------------|
+| `~/.config/agent-sandbox/github-apps.json` | file     | the Apps' ids per Keychain item, written by the setup |
+| `agent/reviewer-github-app`                | Keychain | the App's private key, base64-encoded PEM             |
+| `agent/reviewer-gitlab`                    | Keychain | the service account's personal access token           |
 
 ## Edge cases and failure modes
 
-- The image has no `/etc/claude-code/roles/reviewer.json` (an image older than the reviewer's) → `agent-sandbox
-  reviewer start` stops before loading the job and says the image needs it.
+- Installing the managed settings fails (no `sudo`, no `base64` in the image) → creating the sandbox stops with the
+  error; the schedule isn't started.
 - A repository leaves the App's installation, or the service account loses its project → the repository's PRs/MRs
   are no longer listed; the skill logs that it can't reach the ones it tracked and stops replying in them.
 - Every tick fails (no network, sbx not running, a broken token) → one notification after three failed runs,
-  none for the rest of the streak; `agent-sandbox reviewer status` and the log say why.
+  none for the rest of the streak; `agent-sandbox schedule status markeli-reviewer` and the log say why.
 - The Mac sleeps or the owner is logged out → `launchd` runs no ticks; the next tick after waking catches up, since
   the skill works from the current state of each PR/MR, not from missed events.
 - Minting fails (clock skew, revoked key, GitHub down) → sbx keeps the last token until it expires; then requests fail
@@ -269,12 +284,13 @@ Same host, first iteration:
 
 ## Test plan
 
-- `agent-sandbox` unit tests with the fake process runner and secret store: `reviewer start` creates `markeli-reviewer`
-  in direct mode over the default or given directory, or without a path with `--no-workspace`, a `--workspace` inside a
-  git repository refused, a mode switch refused without `--recreate`, the reviewer kit, the two `sbx secret set` calls
-  (command, `--refresh 50m`, `--sandbox`), the bot's secrets not bound, the missing variable and Keychain item errors,
-  the plist written and `launchctl bootstrap`/`bootout` called; `tick` with the skill succeeding, busy and failing, and
-  the notification after the third failure only.
+- `agent-sandbox` unit tests with the fake process runner and secret store: a sandbox from a kit with its name,
+  workspace (direct mode) or none, secrets (Keychain lookup, `github-app-token` with `--refresh 50m`) and managed
+  settings; the setup asking for each kind of secret, choosing an installation, waiting for one, refusing a bad
+  `.pem`, and naming what is missing without a terminal; `--recreate` checking secrets before `sbx rm` and pausing the
+  schedule; `schedule start` from the kit or the command line, `stop` (also when the job stays loaded), `status`,
+  `ls`, `tick` restoring the SSH agent, succeeding and failing, and the notification once per streak; every embedded
+  kit's profile valid.
 - The kit: `make validate` on the owner's host (no `sbx` in the agent sandbox).
 - `github-app-token`: JWT claims and RS256 signature checked against a test key; the HTTP call against a stub handler
   (request path, body, `Authorization: Bearer <jwt>`); errors without the key or JWT in the output.
@@ -291,10 +307,10 @@ Same host, first iteration:
 1. The owner creates the App and the service account and fills the Keychain (Appendix).
 2. #64 is merged.
 3. Implementation PRs: `agent-sandbox` with the reviewer kit (minor version, CHANGELOG), the skill's GitHub support and
-   approving, the image (`watch-pr` authors, the bot rule, `roles/reviewer.json`, the skill, which `tick` runs from the
-   image; image CHANGELOG). #10 comes first for the workspace mode.
-4. The owner updates `agent-sandbox`, runs `agent-sandbox reviewer start`, installs the App on the repositories to
-   review and decides on branch protection.
+   approving, the image (`watch-pr` authors, the bot rule, the skill, which the schedule runs from the image; image
+   CHANGELOG). #10 comes first for the workspace mode.
+4. The owner updates `agent-sandbox`, runs `agent-sandbox --kit markeli-reviewer-claude` and `agent-sandbox schedule
+   start markeli-reviewer`, installs the App on the repositories to review and decides on branch protection.
 
 ## Open questions
 
@@ -302,11 +318,11 @@ None.
 
 ## Appendix: owner setup
 
-`agent-sandbox reviewer start` in a terminal walks through these steps and stores what they produce; below is what
-it asks for, and how to do it by hand.
+`agent-sandbox --kit markeli-reviewer-claude` in a terminal walks through these steps and stores what they produce;
+below is what it asks for, and how to do it by hand.
 
-GitHub App (personal account → Settings → Developer settings → GitHub Apps → New GitHub App; `reviewer start`
-prints a link with all of this filled in):
+GitHub App (personal account → Settings → Developer settings → GitHub Apps → New GitHub App; the setup prints a
+link with all of this filled in):
 
 - GitHub App name: `markeli-reviewer`; Homepage URL: `https://github.com/Markeli/ai-agents-tooling`.
 - Webhook: clear Active.
@@ -316,13 +332,14 @@ prints a link with all of this filled in):
 - Note the App ID. Private keys → Generate a private key; a `.pem` file downloads.
 - Install App → your account → Only select repositories. After saving, the URL ends with the installation id
   (`https://github.com/settings/installations/<id>`).
-- `reviewer start` then asks for the App ID and the `.pem` path and finds the installation. By hand instead:
+- The setup then asks for the App ID and the `.pem` path and finds the installation. By hand instead:
 
   ```bash
   security add-generic-password -a "$USER" -s agent/reviewer-github-app -w "$(base64 -i ~/Downloads/<file>.pem)"
   rm ~/Downloads/<file>.pem
   mkdir -p ~/.config/agent-sandbox
-  echo '{"AppId":"<app id>","InstallationId":"<installation id>"}' > ~/.config/agent-sandbox/reviewer.json
+  echo '{"agent/reviewer-github-app":{"AppId":"<app id>","InstallationId":"<installation id>"}}' \
+    > ~/.config/agent-sandbox/github-apps.json
   ```
 
 - In each repository's settings decide whether the App's approval counts (Rules or branch protection). If it does,
@@ -331,7 +348,7 @@ prints a link with all of this filled in):
 GitLab service account `markeli-reviewer`:
 
 - Create it in the group, add it to the projects with the Developer role (it approves MRs) and create a personal
-  access token with the `api` scope; `reviewer start` asks for the token. By hand instead:
+  access token with the `api` scope; the setup asks for the token. By hand instead:
 
   ```bash
   security add-generic-password -a "$USER" -s agent/reviewer-gitlab -w '<token>'

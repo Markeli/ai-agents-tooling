@@ -8,9 +8,6 @@ internal static class EmbeddedKits
 	/// <summary>The kit the launcher uses until kits become configurable (#31).</summary>
 	public const string Default = "markeli-agent-claude";
 
-	/// <summary>The reviewer bot's kit (docs/specs/2026-12-18-reviewer-bot.md).</summary>
-	public const string Reviewer = "markeli-reviewer-claude";
-
 	private const string ResourcePrefix = "kits/";
 
 	/// <summary>The tool's package version, which names the directory the kits are written to.</summary>
@@ -137,6 +134,44 @@ internal static class EmbeddedKits
 		typeof(EmbeddedKits).Assembly.GetManifestResourceNames()
 			.Where(n => n.StartsWith(ResourcePrefix, StringComparison.Ordinal))
 			.Select(n => (n, n[ResourcePrefix.Length..].Replace('\\', '/')));
+
+	/// <summary>
+	/// Reads the kit <paramref name="kit"/> and its <c>agent-sandbox.json</c> from <paramref name="directory"/>, or from the
+	/// tool when it is <see langword="null"/>, without writing anything.
+	/// </summary>
+	/// <exception cref="LauncherException">The kit doesn't exist or has no valid <c>agent-sandbox.json</c>.</exception>
+	public static async Task<ResolvedKit> LoadAsync(string kit, string? directory, CancellationToken cancellationToken)
+	{
+		var profile = KitProfile.Parse(
+			await ReadAsync(kit, directory, KitProfile.FileName, cancellationToken)
+				?? throw new LauncherException(
+					Names.Contains(kit) || directory is not null
+						? $"kit {kit} has no {KitProfile.FileName}"
+						: $"no kit named '{kit}'; the tool has: {string.Join(", ", Names)}"),
+			kit);
+		var settings = profile.ManagedSettings is { } file
+			? await ReadAsync(kit, directory, file, cancellationToken)
+				?? throw new LauncherException($"kit {kit} has no {file}, which its {KitProfile.FileName} names")
+			: null;
+		return new ResolvedKit(kit, profile, settings);
+	}
+
+	private static async Task<string?> ReadAsync(string kit, string? directory, string file, CancellationToken cancellationToken)
+	{
+		if (Path.IsPathRooted(file) || file.Split('/', '\\').Contains(".."))
+		{
+			throw new LauncherException($"kit {kit}: {file} must be a path inside the kit");
+		}
+
+		if (directory is not null)
+		{
+			var path = Path.Combine(directory, file);
+			return File.Exists(path) ? await File.ReadAllTextAsync(path, cancellationToken) : null;
+		}
+
+		var resource = Resources().FirstOrDefault(r => r.Path == $"{kit}/{file}").Resource;
+		return resource is null ? null : System.Text.Encoding.UTF8.GetString(await ReadResourceAsync(resource, cancellationToken));
+	}
 
 	internal static async Task<byte[]> ReadResourceAsync(string resource, CancellationToken cancellationToken)
 	{

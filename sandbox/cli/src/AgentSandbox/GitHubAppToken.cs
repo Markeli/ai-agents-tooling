@@ -12,21 +12,12 @@ internal sealed record GitHubAppTokenOptions(string AppId, string InstallationId
 
 /// <summary>
 /// Mints an installation token of a GitHub App from its private key in the Keychain, for <c>sbx secret set --command</c>
-/// (docs/specs/2026-12-18-reviewer-bot.md, requirement 2). Prints the token and nothing else on stdout.
+/// (docs/specs/2026-12-18-reviewer-bot.md, requirement 2). Prints the token and nothing else on stdout. The token has
+/// the App's own permissions, which the kit sets when the App is registered.
 /// </summary>
 internal sealed class GitHubAppToken(ISecretStore secrets, HttpMessageHandler handler, TimeProvider time, TextWriter output)
 {
 	private static readonly Uri Api = new("https://api.github.com/");
-
-	// What reviewing needs and nothing more: no contents write, no merge
-	private static readonly JsonObject Permissions = new()
-	{
-		["pull_requests"] = "write",
-		["contents"] = "read",
-		["issues"] = "read",
-		["checks"] = "read",
-		["metadata"] = "read",
-	};
 
 	public async Task<int> RunAsync(GitHubAppTokenOptions options, CancellationToken cancellationToken)
 	{
@@ -40,7 +31,7 @@ internal sealed class GitHubAppToken(ISecretStore secrets, HttpMessageHandler ha
 			HttpMethod.Post,
 			$"app/installations/{options.InstallationId}/access_tokens",
 			CreateJwt(options.AppId, key, time.GetUtcNow()),
-			new JsonObject { ["permissions"] = Permissions.DeepClone() },
+			null,
 			cancellationToken);
 		if (status is < 200 or > 299)
 		{

@@ -50,8 +50,26 @@ internal sealed class LauncherFixture
 			.On($"git -C {Repo} fetch sandbox-{Name} --quiet", 0)
 			.On($"git -C {Repo} rev-list --max-count=1 --remotes=sandbox-{Name} --not --remotes=origin", 0)
 			.On($"sbx rm {Name}", RemoveSandbox)
-			.On($"sbx rm --force {Name}", RemoveSandbox);
+			.On($"sbx rm --force {Name}", RemoveSandbox)
+			.On("id -u", 0, "501\n")
+			.OnProgram("launchctl", spec => spec.Arguments is ["print", _] ? new ProcessResult(113) : null);
+		Kits[EmbeddedKits.Default] = new ResolvedKit(EmbeddedKits.Default, BotProfile, null);
+		Settings = DefaultSettings();
 	}
+
+	/// <summary>The bot kit's secrets, as in its agent-sandbox.json.</summary>
+	public static KitProfile BotProfile { get; } = new(
+		[
+			new KitSecret("github", KitSecretType.Keychain, "agent/personal-github", "the bot's GitHub token"),
+			new KitSecret("gitlab", KitSecretType.Keychain, "agent/personal-gitlab", "the bot's GitLab token"),
+		]);
+
+	/// <summary>The kits <see cref="LauncherSettings.LoadKit"/> knows; each is written to <c>/kits/&lt;name&gt;</c>.</summary>
+	public Dictionary<string, ResolvedKit> Kits { get; } = [];
+
+	public FakePrompt Prompt { get; set; } = new(interactive: false);
+
+	public StubHttpHandler GitHub { get; } = new();
 
 	public string Name { get; }
 
@@ -70,10 +88,34 @@ internal sealed class LauncherFixture
 
 	public StringWriter Error { get; } = new();
 
-	public LauncherSettings Settings { get; set; } = new(Socket, "/home/owner/.ssh/markeli_agent", Image, _ => Task.FromResult(Kit));
+	public LauncherSettings Settings { get; set; }
+
+	public static ScheduleSettings ScheduleSettings(string home) =>
+		new(home, Path.Combine(home, "data"), "/tools/agent-sandbox", Socket, "/home/owner/.ssh/markeli_agent", (_, _) => throw new NotSupportedException());
+
+	public LauncherSettings DefaultSettings(string? configDirectory = null) =>
+		new(
+			Socket,
+			"/home/owner/.ssh/markeli_agent",
+			Image,
+			(kit, _) => Task.FromResult($"/kits/{kit}"),
+			(kit, _) => Task.FromResult(Kits.TryGetValue(kit, out var resolved) ? resolved : throw new LauncherException($"no kit named '{kit}'")),
+			"/tools/agent-sandbox",
+			Path.Combine(configDirectory ?? "/home/owner/.config", "agent-sandbox", "github-apps.json"),
+			ScheduleSettings("/home/owner"));
+
+	public Launcher NewLauncher() =>
+		new(
+			Runner,
+			Secrets,
+			SshAgent,
+			new KitSetup(Secrets, Prompt, new GitHubAppToken(Secrets, GitHub, TimeProvider.System, Output), Output),
+			new Schedule(Runner, SshAgent, TimeProvider.System, Output, Error),
+			Output,
+			Error);
 
 	public Task<int> RunAsync(LauncherOptions options) =>
-		new Launcher(Runner, Secrets, SshAgent, Output, Error).RunAsync(options, Settings, CancellationToken.None);
+		NewLauncher().RunAsync(options, Settings, CancellationToken.None);
 
 	public static string CloneInspect(string repo) =>
 		$$"""{"name": "app", "state": "stopped", "workspace": "{{repo}}", "source_repo_dir": "{{repo}}"}""";

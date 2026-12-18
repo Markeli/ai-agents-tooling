@@ -8,7 +8,7 @@ public sealed class LauncherCommandTests
 	private readonly StringWriter _error = new();
 	private LauncherOptions? _options;
 	private GrafanaSetupOptions? _setup;
-	private object? _reviewer;
+	private object? _tool;
 
 	[Fact]
 	public async Task Defaults_to_the_current_directory_and_no_flags()
@@ -233,57 +233,67 @@ public sealed class LauncherCommandTests
 		throw new InvalidOperationException("mcp setup must not run");
 
 	[Fact]
-	public async Task Reviewer_start_parses_its_options()
+	public async Task Parses_the_kit_and_no_workspace()
 	{
-		(await InvokeAsync("reviewer", "start", "--no-workspace", "--recreate", "--yes", "--force-pull")).Should().Be(0);
+		(await InvokeAsync("--kit", "markeli-reviewer-claude", "--no-workspace", "--no-attach")).Should().Be(0);
 
-		_reviewer.Should().BeEquivalentTo(new ReviewerStartOptions { NoWorkspace = true, Recreate = true, Yes = true, ForcePull = true });
-		_options.Should().BeNull();
+		_options.Should().BeEquivalentTo(new LauncherOptions { Kit = "markeli-reviewer-claude", NoWorkspace = true, NoAttach = true });
+	}
+
+	[Theory]
+	[InlineData("--no-workspace", "./x")]
+	[InlineData("--no-workspace", "--direct")]
+	public async Task No_workspace_takes_no_path_or_direct(params string[] args)
+	{
+		(await InvokeAsync(args)).Should().Be(1);
+
+		_error.ToString().Should().Be("agent-sandbox: --no-workspace takes no PATH, --direct or --direct-repo\n");
 	}
 
 	[Fact]
-	public async Task Reviewer_start_takes_a_workspace()
+	public async Task Schedule_start_takes_the_kits_command_or_the_one_after_the_separator()
 	{
-		(await InvokeAsync("reviewer", "start", "--workspace", "/r")).Should().Be(0);
+		(await InvokeAsync("schedule", "start", "markeli-reviewer")).Should().Be(0);
+		_tool.Should().Be(new ScheduleStartOptions("markeli-reviewer"));
 
-		_reviewer.Should().BeEquivalentTo(new ReviewerStartOptions { Workspace = "/r" });
-	}
-
-	[Fact]
-	public async Task Reviewer_start_refuses_both_workspace_options()
-	{
-		(await InvokeAsync("reviewer", "start", "--workspace", "/r", "--no-workspace")).Should().Be(1);
-
-		_error.ToString().Should().Be("agent-sandbox: --workspace and --no-workspace exclude each other\n");
-		_reviewer.Should().BeNull();
+		(await InvokeAsync("schedule", "start", "app", "--every", "600", "--", "make", "check")).Should().Be(0);
+		_tool.Should().Be(new ScheduleStartOptions("app", 600, "make check"));
 	}
 
 	[Theory]
 	[InlineData("stop")]
 	[InlineData("status")]
-	public async Task Reviewer_stop_and_status_run(string command)
+	public async Task Schedule_stop_and_status_take_the_sandbox(string command)
 	{
-		(await InvokeAsync("reviewer", command)).Should().Be(0);
+		(await InvokeAsync("schedule", command, "app")).Should().Be(0);
 
-		_reviewer.Should().Be(command);
+		_tool.Should().Be($"{command} app");
 	}
 
 	[Fact]
-	public async Task Reviewer_tick_needs_the_directory()
+	public async Task Schedule_ls_lists()
 	{
-		(await InvokeAsync("reviewer", "tick", "--directory", "/home/agent/reviewer")).Should().Be(0);
-		_reviewer.Should().Be("tick /home/agent/reviewer");
+		(await InvokeAsync("schedule", "ls")).Should().Be(0);
 
-		_reviewer = null;
-		(await InvokeAsync("reviewer", "tick")).Should().NotBe(0);
-		_reviewer.Should().BeNull();
+		_tool.Should().Be("ls");
+	}
+
+	[Fact]
+	public async Task Schedule_tick_needs_the_directory_and_the_command()
+	{
+		(await InvokeAsync("schedule", "tick", "app", "--directory", "/w", "--command", "make check")).Should().Be(0);
+		_tool.Should().Be("tick app /w make check");
+
+		_tool = null;
+		(await InvokeAsync("schedule", "tick", "app", "--directory", "/w")).Should().NotBe(0);
+		_tool.Should().BeNull();
 	}
 
 	[Fact]
 	public async Task Github_app_token_parses_its_options_and_refuses_agent_arguments()
 	{
 		(await InvokeAsync("github-app-token", "--app-id", "1", "--installation-id", "2", "--key-item", "agent/k")).Should().Be(0);
-		_reviewer.Should().Be(new GitHubAppTokenOptions("1", "2", "agent/k"));
+		_tool.Should().Be(new GitHubAppTokenOptions("1", "2", "agent/k"));
 
 		(await InvokeAsync("github-app-token", "--app-id", "1", "--installation-id", "2", "--key-item", "k", "--", "-c")).Should().Be(1);
 	}
@@ -304,16 +314,17 @@ public sealed class LauncherCommandTests
 			_output,
 			_error,
 			CancellationToken.None,
-			new ReviewerHandlers(
+			new ToolHandlers(
 				(options, _) => Record(options),
-				_ => Record("stop"),
-				_ => Record("status"),
-				(directory, _) => Record($"tick {directory}"),
+				(name, _) => Record($"stop {name}"),
+				(name, _) => Record($"status {name}"),
+				_ => Record("ls"),
+				(name, directory, command, _) => Record($"tick {name} {directory} {command}"),
 				(options, _) => Record(options)));
 
 	private Task<int> Record(object call)
 	{
-		_reviewer = call;
+		_tool = call;
 		return Task.FromResult(0);
 	}
 }

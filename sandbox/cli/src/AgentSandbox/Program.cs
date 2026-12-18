@@ -10,11 +10,12 @@ return await LauncherCommand.InvokeAsync(
 	Console.Out,
 	Console.Error,
 	CancellationToken.None,
-	new ReviewerHandlers(
-		(options, ct) => Reviewer(out var settings).StartAsync(options, settings, ct),
-		ct => Reviewer(out var settings).StopAsync(settings, ct),
-		ct => Reviewer(out var settings).StatusAsync(settings, ct),
-		(directory, ct) => Reviewer(out var settings).TickAsync(directory, settings, ct),
+	new ToolHandlers(
+		(options, ct) => NewSchedule().StartAsync(options, ScheduleSettings(Home()), ct),
+		(name, ct) => NewSchedule().StopAsync(name, ScheduleSettings(Home()), ct),
+		(name, ct) => NewSchedule().StatusAsync(name, ScheduleSettings(Home()), ct),
+		ct => NewSchedule().ListAsync(ScheduleSettings(Home()), ct),
+		(name, directory, command, ct) => NewSchedule().TickAsync(name, directory, command, ScheduleSettings(Home()), ct),
 		AppTokenAsync));
 
 static async Task<int> RunAsync(LauncherOptions options, CancellationToken cancellationToken)
@@ -22,52 +23,60 @@ static async Task<int> RunAsync(LauncherOptions options, CancellationToken cance
 	EnsureMacOS();
 
 	var runner = new ProcessRunner();
-	return await NewLauncher(runner).RunAsync(options, LauncherSettings(Home()), cancellationToken);
-}
-
-static Launcher NewLauncher(ProcessRunner runner) =>
-	new(runner, new MacKeychainSecretStore(runner), new MacBotSshAgent(runner), Console.Out, Console.Error);
-
-static LauncherSettings LauncherSettings(string home) =>
-	new(
-		SshSocket: GetEnvironmentVariable("AGENT_SSH_SOCK") ?? Path.Combine(home, ".ssh", "markeli-agent.sock"),
-		SshKey: GetEnvironmentVariable("AGENT_SSH_KEY") ?? Path.Combine(home, ".ssh", "markeli_agent"),
-		Image: GetEnvironmentVariable("AGENT_SANDBOX_IMAGE") ?? SandboxImage.Default,
-		ResolveKit: async ct => GetEnvironmentVariable("AGENT_SANDBOX_KIT")
-			?? await EmbeddedKits.ExtractAsync(
-				EmbeddedKits.Default, EmbeddedKits.DefaultDataDirectory(GetEnvironmentVariable, home), EmbeddedKits.ToolVersion, ct));
-
-static Reviewer Reviewer(out ReviewerSettings settings)
-{
-	EnsureMacOS();
-
-	var home = Home();
-	var data = EmbeddedKits.DefaultDataDirectory(GetEnvironmentVariable, home);
-	settings = new ReviewerSettings(
-		Home: home,
-		DataDirectory: data,
-		ConfigDirectory: GetEnvironmentVariable("XDG_CONFIG_HOME") ?? Path.Combine(home, ".config"),
-		ToolPath: ToolPath(home),
-		Launcher: LauncherSettings(home),
-		ResolveKit: ct => EmbeddedKits.ExtractAsync(EmbeddedKits.Reviewer, data, EmbeddedKits.ToolVersion, ct),
-		GetEnvironmentVariable: GetEnvironmentVariable);
-
-	var runner = new ProcessRunner();
 	var secrets = new MacKeychainSecretStore(runner);
-	return new Reviewer(
+	var launcher = new Launcher(
 		runner,
 		secrets,
 		new MacBotSshAgent(runner),
-		new ReviewerSetup(
-			secrets,
-			new ConsolePrompt(),
-			new GitHubAppToken(secrets, new HttpClientHandler(), TimeProvider.System, Console.Out),
+		new KitSetup(
+			secrets, new ConsolePrompt(), new GitHubAppToken(secrets, new HttpClientHandler(), TimeProvider.System, Console.Out),
 			Console.Out),
-		NewLauncher(runner),
-		TimeProvider.System,
+		NewSchedule(runner),
 		Console.Out,
 		Console.Error);
+	return await launcher.RunAsync(options, LauncherSettings(Home()), cancellationToken);
 }
+
+static Schedule NewSchedule(ProcessRunner? runner = null)
+{
+	EnsureMacOS();
+
+	runner ??= new ProcessRunner();
+	return new Schedule(runner, new MacBotSshAgent(runner), TimeProvider.System, Console.Out, Console.Error);
+}
+
+static LauncherSettings LauncherSettings(string home)
+{
+	var data = EmbeddedKits.DefaultDataDirectory(GetEnvironmentVariable, home);
+	return new(
+		SshSocket: SshSocket(home),
+		SshKey: SshKey(home),
+		Image: GetEnvironmentVariable("AGENT_SANDBOX_IMAGE") ?? SandboxImage.Default,
+		ResolveKit: async (kit, ct) => GetEnvironmentVariable("AGENT_SANDBOX_KIT")
+			?? await EmbeddedKits.ExtractAsync(kit, data, EmbeddedKits.ToolVersion, ct),
+		LoadKit: LoadKitAsync,
+		ToolPath: ToolPath(home),
+		GitHubAppsFile: Path.Combine(
+			GetEnvironmentVariable("XDG_CONFIG_HOME") ?? Path.Combine(home, ".config"), "agent-sandbox", "github-apps.json"),
+		Schedule: ScheduleSettings(home));
+}
+
+static ScheduleSettings ScheduleSettings(string home) =>
+	new(
+		Home: home,
+		DataDirectory: EmbeddedKits.DefaultDataDirectory(GetEnvironmentVariable, home),
+		ToolPath: ToolPath(home),
+		SshSocket: SshSocket(home),
+		SshKey: SshKey(home),
+		LoadKit: LoadKitAsync);
+
+// AGENT_SANDBOX_KIT replaces the embedded kit's directory, as for sbx create
+static Task<ResolvedKit> LoadKitAsync(string kit, CancellationToken cancellationToken) =>
+	EmbeddedKits.LoadAsync(kit, GetEnvironmentVariable("AGENT_SANDBOX_KIT"), cancellationToken);
+
+static string SshSocket(string home) => GetEnvironmentVariable("AGENT_SSH_SOCK") ?? Path.Combine(home, ".ssh", "markeli-agent.sock");
+
+static string SshKey(string home) => GetEnvironmentVariable("AGENT_SSH_KEY") ?? Path.Combine(home, ".ssh", "markeli_agent");
 
 static async Task<int> AppTokenAsync(GitHubAppTokenOptions options, CancellationToken cancellationToken)
 {

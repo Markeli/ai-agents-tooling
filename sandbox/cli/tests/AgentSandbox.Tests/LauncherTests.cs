@@ -39,7 +39,7 @@ public sealed class LauncherTests
 		var fixture = new LauncherFixture { Exists = true };
 		fixture.Runner.On("sbx run --name app -- -c --model opus", 0);
 		var kitResolved = false;
-		fixture.Settings = fixture.Settings with { ResolveKit = _ => { kitResolved = true; return Task.FromResult(LauncherFixture.Kit); } };
+		fixture.Settings = fixture.Settings with { ResolveKit = (_, _) => { kitResolved = true; return Task.FromResult(LauncherFixture.Kit); } };
 
 		var exitCode = await fixture.RunAsync(Defaults with { AgentArguments = ["-c", "--model", "opus"] });
 
@@ -74,7 +74,7 @@ public sealed class LauncherTests
 	public async Task Force_pull_creates_from_a_freshly_pulled_image_and_the_image_and_kit_come_from_the_settings()
 	{
 		var fixture = new LauncherFixture();
-		fixture.Settings = fixture.Settings with { Image = "ghcr.io/markeli/claude-sandbox:1.0.1", ResolveKit = _ => Task.FromResult("/tmp/my-kit") };
+		fixture.Settings = fixture.Settings with { Image = "ghcr.io/markeli/claude-sandbox:1.0.1", ResolveKit = (_, _) => Task.FromResult("/tmp/my-kit") };
 		fixture.Runner.On("sbx create --clone --pull always --name app --template ghcr.io/markeli/claude-sandbox:1.0.1 claude --kit /tmp/my-kit /work/app", _ =>
 		{
 			fixture.Exists = true;
@@ -397,8 +397,21 @@ public sealed class LauncherTests
 		var act = () => fixture.RunAsync(Defaults);
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
-			"keychain item agent/personal-gitlab not found");
-		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx create"));
+			"gitlab secret agent/personal-gitlab isn't set up: run agent-sandbox in a terminal, which asks for it");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx create") || c.StartsWith("sbx secret"));
+	}
+
+	[Fact]
+	public async Task Asks_for_a_missing_secret_in_a_terminal_while_creating_the_sandbox()
+	{
+		var fixture = new LauncherFixture { Prompt = new FakePrompt(true, "glpat-bot") };
+		fixture.Secrets.Items.Remove("agent/personal-gitlab");
+
+		(await fixture.RunAsync(Defaults)).Should().Be(0);
+
+		fixture.Secrets.Values["agent/personal-gitlab"].Should().Be("glpat-bot");
+		fixture.Output.ToString().Should().Contain("the bot's GitLab token").And.NotContain("glpat-bot");
+		fixture.Runner.CommandLines.Should().Contain("sbx secret set gitlab --sandbox app --command lookup agent/personal-gitlab");
 	}
 
 	[Fact]
@@ -468,7 +481,7 @@ public sealed class LauncherTests
 
 		var act = () => fixture.RunAsync(Defaults with { Recreate = true });
 
-		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("keychain item agent/personal-gitlab not found");
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("gitlab secret agent/personal-gitlab isn't set up");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm") || c.StartsWith("sbx exec app true"));
 	}
 
@@ -622,30 +635,102 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
-	public async Task Creates_a_sandbox_without_a_workspace_with_the_given_secrets()
+	public async Task Creates_a_sandbox_from_a_kit_without_a_workspace_with_its_name_secrets_and_managed_settings()
 	{
 		var fixture = new LauncherFixture("rev");
-		fixture.Secrets.Items.Add("agent/key");
+		fixture.Kits["rev-kit"] = new ResolvedKit(
+			"rev-kit",
+			new KitProfile(
+				[new KitSecret("gitlab", KitSecretType.Keychain, "agent/rev", "token", Refresh: "50m")],
+				"rev",
+				ManagedSettings: "managed-settings.json"),
+			"""{"permissions": {"deny": ["Bash(git push*)"]}}""");
+		fixture.Secrets.Items.Add("agent/rev");
+		var encoded = Convert.ToBase64String("""{"permissions": {"deny": ["Bash(git push*)"]}}"""u8);
 		fixture.Runner
-			.On("sbx secret set github --sandbox rev --command '/t/agent-sandbox' github-app-token --refresh 50m", 0)
-			.On("sbx secret set gitlab --sandbox rev --command lookup agent/personal-gitlab", 0)
-			.On("sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude", _ =>
+			.On("sbx secret set gitlab --sandbox rev --command lookup agent/rev --refresh 50m", 0)
+			.On("sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/rev-kit", _ =>
 			{
 				fixture.Exists = true;
 				return new ProcessResult(0);
-			});
-		fixture.Settings = fixture.Settings with
-		{
-			Secrets = [new("github", "agent/key", "'/t/agent-sandbox' github-app-token", "50m"), new("gitlab", "agent/personal-gitlab")],
-		};
+			})
+			.On(
+				"sbx exec rev sh -c printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\" sh "
+				+ $"{encoded} /etc/claude-code/managed-settings.d/50-rev-kit.json",
+				0);
 
-		(await fixture.RunAsync(new LauncherOptions { NoWorkspace = true, Name = "rev", NoAttach = true })).Should().Be(0);
+		(await fixture.RunAsync(new LauncherOptions { Kit = "rev-kit", NoWorkspace = true, NoAttach = true })).Should().Be(0);
 
 		fixture.Runner.CommandLines.Should().ContainInOrder(
-			"sbx secret set github --sandbox rev --command '/t/agent-sandbox' github-app-token --refresh 50m",
-			"sbx secret set gitlab --sandbox rev --command lookup agent/personal-gitlab",
-			"sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude");
-		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("git") || c.StartsWith("sh ") || c.Contains("personal-github"));
+			"sbx secret set gitlab --sandbox rev --command lookup agent/rev --refresh 50m",
+			"sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/rev-kit",
+			$"sbx exec rev sh -c printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\" sh {encoded} "
+			+ "/etc/claude-code/managed-settings.d/50-rev-kit.json");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("git") || c.StartsWith("sh ") || c.Contains("personal-"));
+	}
+
+	[Fact]
+	public async Task Mounts_the_kits_workspace_directly_when_no_path_is_given()
+	{
+		var workspace = Directory.CreateTempSubdirectory("agent-sandbox-kit-workspace-").FullName;
+		try
+		{
+			var fixture = new LauncherFixture("rev");
+			fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev", workspace), null);
+			fixture.Runner.On(
+				$"sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/rev-kit {workspace}",
+				_ =>
+				{
+					fixture.Exists = true;
+					return new ProcessResult(0);
+				});
+
+			(await fixture.RunAsync(new LauncherOptions { Kit = "rev-kit", NoAttach = true })).Should().Be(0);
+
+			fixture.Runner.CommandLines.Should().Contain(c => c.EndsWith($"--kit /kits/rev-kit {workspace}"));
+			fixture.Error.ToString().Should().BeEmpty("the kit's workspace is asked for, not detected");
+		}
+		finally
+		{
+			Directory.Delete(workspace);
+		}
+	}
+
+	[Fact]
+	public async Task Recreate_pauses_the_sandboxs_schedule_and_loads_it_again_after_the_managed_settings()
+	{
+		var fixture = new LauncherFixture { Exists = true };
+		var loaded = true;
+		fixture.Runner
+			.On("launchctl print gui/501/com.github.markeli.agent-sandbox.schedule.app", _ => new ProcessResult(loaded ? 0 : 113))
+			.On("launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app", _ =>
+			{
+				loaded = false;
+				return new ProcessResult(0);
+			})
+			.On("launchctl bootstrap gui/501 /home/owner/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.app.plist", _ =>
+			{
+				loaded = true;
+				return new ProcessResult(0);
+			});
+
+		(await fixture.RunAsync(Defaults with { Recreate = true, NoAttach = true })).Should().Be(0);
+
+		fixture.Runner.CommandLines.Should().ContainInOrder(
+			"launchctl bootout gui/501/com.github.markeli.agent-sandbox.schedule.app",
+			"sbx rm app",
+			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app",
+			"launchctl bootstrap gui/501 /home/owner/Library/LaunchAgents/com.github.markeli.agent-sandbox.schedule.app.plist");
+	}
+
+	[Fact]
+	public async Task Recreate_leaves_an_unscheduled_sandbox_unscheduled()
+	{
+		var fixture = new LauncherFixture { Exists = true };
+
+		(await fixture.RunAsync(Defaults with { Recreate = true, NoAttach = true })).Should().Be(0);
+
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("launchctl bootout") || c.StartsWith("launchctl bootstrap"));
 	}
 
 	[Fact]
@@ -671,7 +756,7 @@ public sealed class LauncherTests
 	public async Task Binds_no_secret_when_the_kit_cannot_be_written()
 	{
 		var fixture = new LauncherFixture();
-		fixture.Settings = fixture.Settings with { ResolveKit = _ => throw new UnauthorizedAccessException("read-only") };
+		fixture.Settings = fixture.Settings with { ResolveKit = (_, _) => throw new UnauthorizedAccessException("read-only") };
 
 		var act = () => fixture.RunAsync(Defaults);
 

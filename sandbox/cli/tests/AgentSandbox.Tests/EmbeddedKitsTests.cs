@@ -129,4 +129,59 @@ public sealed class EmbeddedKitsTests : IDisposable
 
 	private static string RepositoryKits([CallerFilePath] string thisFile = "") =>
 		Path.GetFullPath(Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "..", "kits"));
+
+	[Fact]
+	public async Task Every_embedded_kit_has_a_valid_profile()
+	{
+		foreach (var kit in EmbeddedKits.Names)
+		{
+			(await EmbeddedKits.LoadAsync(kit, null, TestContext.Current.CancellationToken)).Name.Should().Be(kit);
+		}
+	}
+
+	[Fact]
+	public async Task The_reviewer_kit_names_its_app_its_deny_rules_and_its_schedule()
+	{
+		var kit = await EmbeddedKits.LoadAsync("markeli-reviewer-claude", null, TestContext.Current.CancellationToken);
+
+		kit.Profile.Name.Should().Be("markeli-reviewer");
+		kit.Profile.Secrets.Select(s => (s.Service, s.Type)).Should().Equal(("github", KitSecretType.GitHubApp), ("gitlab", KitSecretType.Keychain));
+		kit.ManagedSettings.Should().Contain("Bash(git push*)").And.Contain("Bash(git * commit*)");
+		kit.Profile.Schedule!.Every.Should().Be(30);
+	}
+
+	[Fact]
+	public async Task Reads_a_profile_from_a_kit_directory()
+	{
+		var directory = Path.Combine(_dataDirectory, "my-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "agent-sandbox.json"), """{"secrets": []}""", TestContext.Current.CancellationToken);
+
+		(await EmbeddedKits.LoadAsync("my-kit", directory, TestContext.Current.CancellationToken)).Profile.Secrets.Should().BeEmpty();
+	}
+
+	[Theory]
+	[InlineData("""{"secrets": [], "extra": 1}""", "is invalid")]
+	[InlineData("""{"secrets": [{"service": "github", "type": "github-app", "item": "i", "prompt": "p"}]}""", "needs an app")]
+	[InlineData("""{"secrets": [], "schedule": {"every": 0, "command": "x"}}""", "schedule.every must be a positive number")]
+	[InlineData("""{"secrets": [], "managedSettings": "../x.json"}""", "must be a path inside the kit")]
+	[InlineData("""{"secrets": [], "managedSettings": "missing.json"}""", "has no missing.json")]
+	public async Task Refuses_an_invalid_profile(string json, string message)
+	{
+		var directory = Path.Combine(_dataDirectory, "bad-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "agent-sandbox.json"), json, TestContext.Current.CancellationToken);
+
+		var act = () => EmbeddedKits.LoadAsync("bad-kit", directory, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Contain(message);
+	}
+
+	[Fact]
+	public async Task Names_the_kits_it_has_for_an_unknown_one()
+	{
+		var act = () => EmbeddedKits.LoadAsync("no-such-kit", null, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("no kit named 'no-such-kit'; the tool has: ");
+	}
 }

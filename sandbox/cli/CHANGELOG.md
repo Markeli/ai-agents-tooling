@@ -8,21 +8,22 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Added
 
-- `agent-sandbox reviewer start [--workspace DIR | --no-workspace] [--recreate] [--yes] [--force-pull]`, `stop`,
-  `status` and the hidden `tick`: the reviewer bot's sandbox `markeli-reviewer` and the launchd job that runs one pass
-  of its review skill every 30 seconds, with a notification after three failed passes in a row
-  (docs/specs/2026-12-18-reviewer-bot.md). The sandbox works on a directory on the Mac or, with `--no-workspace`, on
-  none (`sbx create` without a path; `sbx inspect` shows it with no workspace and no clone mount). Each pass first
-  restores the bot's SSH agent; `start --recreate` unloads the job before replacing the sandbox; `stop` fails while
-  the job is still loaded.
-- The first `reviewer start` in a terminal asks for what the reviewer lacks: a link that creates the GitHub App with
-  its permissions, the App ID, the `.pem` (stored in the Keychain through `security -i`, never in arguments), the
-  installation (found through the App's API) and the GitLab service account token (not echoed). The ids are saved in
-  `~/.config/agent-sandbox/reviewer.json`; the environment variables still override them.
+- `--kit KIT` creates the sandbox from any embedded kit, and every kit has an `agent-sandbox.json` next to its
+  `spec.yaml` (ADR 0007): the default sandbox name and workspace, the secrets, managed settings installed in the
+  sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json`) and a schedule. While a sandbox is created, the kit's
+  secrets that aren't set up are asked for in the terminal: a Keychain item's value (not echoed), or a GitHub App
+  (a link that registers it with the kit's settings, the App ID, the `.pem` stored in the Keychain through
+  `security -i`, the installation found through the App's API; ids in `~/.config/agent-sandbox/github-apps.json`).
+  Without a terminal a missing secret stops before anything is created or removed.
+- `--no-workspace` creates a sandbox without a path (`sbx inspect` shows it with no workspace and no clone mount).
+- `agent-sandbox schedule start SANDBOX [--every SECONDS] [-- COMMAND]`, `stop`, `status`, `ls` and the hidden
+  `tick`: a launchd job per sandbox that runs the command (by default the one of the sandbox's kit) through `sbx exec`,
+  restoring the bot's SSH agent first, with one notification after three failed runs in a row. `--recreate` pauses a
+  sandbox's schedule while it replaces the sandbox.
 - `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
-  GitHub App from its private key in the Keychain, for the reviewer's `github` secret (`sbx secret set --command
-  --refresh 50m`).
-- The kit `markeli-reviewer-claude`.
+  GitHub App from its private key in the Keychain, for a `github-app` secret (`sbx secret set --command`).
+- The kit `markeli-reviewer-claude`: the reviewer bot (docs/specs/2026-12-18-reviewer-bot.md), with a GitHub App and
+  a GitLab service account, deny rules for `git push` and `git commit`, and one pass of the review skill every 30 s.
 
 - `--direct` mounts the path itself (`sbx create` without `--clone`) instead of cloning its repository, so a sandbox
   can work on a directory that isn't a repository, such as a parent directory of several (#10,
@@ -37,8 +38,9 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 - The bot's kit `markeli-claude` is now `markeli-agent-claude`. Existing sandboxes keep running; the kits directory
   of the new version has only the new names.
-- `reviewer` and `github-app-token` are subcommands like `help` and `mcp`: write a directory with one of those names as
-  `./reviewer`.
+- `schedule` and `github-app-token` are subcommands like `help` and `mcp`: write a directory with one of those names
+  as `./schedule`.
+- The bot's Keychain items come from its kit's `agent-sandbox.json`; a missing one is asked for in a terminal.
 - `--recreate` checks the kit and the Keychain items before it removes the sandbox, so a missing item no longer
   leaves no sandbox at all.
 - An existing sandbox is attached to only when `sbx inspect <name> --json` shows it was made the same way (clone or
