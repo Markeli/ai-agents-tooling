@@ -63,8 +63,8 @@ Functional:
    mixin for the published `claude` kit with the same network allow-list and `gitlab` credential as
    `markeli-agent-claude`, but without the `ssh-agent` capability and without `github.com:22` and `gitlab.com:22`.
    A v3 sandbox gets an SSH agent only when a kit asks for one, so the reviewer sandbox has no key: it can't push as
-   `markeli-agent` even though `ssh.agentSocketPath` is a global sbx setting. The skill fetches PR/MR heads over HTTPS (the project's web URL,
-   not the clone's SSH `origin`), authenticated by the proxy as the reviewer.
+   `markeli-agent` even though `ssh.agentSocketPath` is a global sbx setting. The skill fetches PR/MR heads over
+   HTTPS (the project's web URL, not the clone's SSH `origin`), authenticated by the proxy as the reviewer.
 4. The review skill on GitHub takes an open, non-draft PR of the repository when:
    - its author is `markeli-agent`, or
    - it has the label `agent-review` and the last `labeled` event for that label is by the owner (`Markeli`); a label
