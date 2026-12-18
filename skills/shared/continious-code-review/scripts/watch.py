@@ -319,9 +319,11 @@ class Watcher:
                 return
             used, allowed = review_budget(folder, threads)
             if not allowed:
-                if self.budget_skips.get(iid) != revision:
+                # Said once per head, also across --once passes
+                skipped = folder / "budget-skipped"
+                if not skipped.exists() or skipped.read_text() != revision:
                     print(f"!{iid} {mr['sha'][:12]}: лимит ревью ({used}), в последнем проходе нет подтверждённого P0.", flush=True)
-                    self.budget_skips[iid] = revision
+                    skipped.write_text(revision)
                 return
             brief = [
                 {"id": thread["id"], "managed_open": thread["id"] in managed,
@@ -356,11 +358,26 @@ class Watcher:
         fields = roles.values() if self.args.role == "both" else [roles[self.args.role]]
         return any(user["username"] == self.user for field in fields for user in mr.get(field, []))
 
+    def withdraw_stale_approvals(self):
+        """Every approved MR before any review: a review of another MR can take many minutes."""
+        ok = True
+        depth = "[0-9]*/[0-9]*" if self.repo is None else "[0-9]*"
+        for path in self.directory.glob(f"{depth}/approved.json"):
+            iid = int(path.parent.name)
+            key = (int(path.parent.parent.name), iid) if self.repo is None else (int(self.project["id"]), iid)
+            try:
+                mr = self.api(self.endpoint(key))
+                if mr["state"] == "opened":
+                    self.withdraw_stale_approval(self.endpoint(key), mr, path.parent)
+            except Exception as error:
+                ok = False
+                print(f"!{iid} ({key[0]}): {error}", flush=True)
+        return ok
+
     def withdraw_stale_approval(self, endpoint, mr, folder):
+        # Also without --approve: an approval given earlier must still go when its head does
         approved = folder / "approved.json"
-        if not self.args.approve or not approved.exists():
-            return
-        if json.loads(approved.read_text()).get("sha") == mr["sha"]:
+        if not approved.exists() or json.loads(approved.read_text()).get("sha") == mr["sha"]:
             return
         try:
             self.api(f"{endpoint}/unapprove", method="POST", data={})
@@ -381,11 +398,22 @@ class Watcher:
             return
         if approved.exists() and json.loads(approved.read_text()).get("sha") == mr["sha"]:
             return
+        refused = folder / "approve-refused.json"
+        if refused.exists() and json.loads(refused.read_text()).get("sha") == mr["sha"]:
+            return
         review = json.loads(report.read_text())
         if review.get("findings") or self.owned_open(threads):
             return
         # sha pins the approval to the reviewed head: GitLab refuses it when the head has moved since
-        self.api(f"{endpoint}/approve", method="POST", data={"sha": mr["sha"]})
+        try:
+            self.api(f"{endpoint}/approve", method="POST", data={"sha": mr["sha"]})
+        except RuntimeError:
+            approvals = self.api(f"{endpoint}/approvals")
+            if not any(a.get("user", {}).get("username") == self.owner for a in approvals.get("approved_by", [])):
+                # No right to approve here (role, author), or the head moved: not retried every pass for this head
+                save_json(refused, {"sha": mr["sha"]})
+                print(f"!{mr['iid']} {mr['sha'][:12]}: GitLab не принял одобрение.", flush=True)
+                return
         save_json(approved, {"sha": mr["sha"]})
         print(f"!{mr['iid']} {mr['sha'][:12]}: одобрено.", flush=True)
 
@@ -447,8 +475,10 @@ class Watcher:
                 # A review takes minutes: the previous pass still runs, and this one has nothing to add
                 print("Предыдущий проход ещё работает.", flush=True)
                 return 0
+            # A stop asked of an earlier pass doesn't stop this one
+            self.stopping.unlink(missing_ok=True)
+            failed = not self.withdraw_stale_approvals()
             assigned = self.candidates()
-            failed = False
             for key in sorted(assigned.keys() | self.tracked()):
                 if self.stopping.exists():
                     break
@@ -478,6 +508,7 @@ class Watcher:
                 if now >= next_poll:
                     next_poll = now + POLL_INTERVAL_SECONDS
                     try:
+                        self.withdraw_stale_approvals()
                         assigned = self.candidates()
                         pending = {key: key in assigned for key in sorted(assigned.keys() | self.tracked())}
                     except (RuntimeError, ValueError, subprocess.SubprocessError) as error:

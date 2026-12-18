@@ -39,6 +39,7 @@ class FakeGitLab:
         self.writes = []
         self.approved_by = []
         self.fail_unapprove = False
+        self.fail_approve = False
 
     def run(self, *args, cwd=None, input_text=None, timeout=90, output=None):
         if args[0] != "glab":
@@ -47,6 +48,8 @@ class FakeGitLab:
         if method != "GET":
             self.writes.append((method, path, json.loads(input_text) if input_text else None))
             if path.endswith("/unapprove") and self.fail_unapprove:
+                raise RuntimeError("glab завершился с кодом 1")
+            if path.endswith("/approve") and self.fail_approve:
                 raise RuntimeError("glab завершился с кодом 1")
             return "{}"
         if path == f"{ENDPOINT}/approvals":
@@ -196,6 +199,58 @@ class OnceTests(unittest.TestCase):
         self.watcher().once()
 
         self.assertEqual(self.approvals()[-1], ("POST", f"{ENDPOINT}/unapprove", {}))
+
+    def test_a_stop_left_by_an_earlier_pass_does_not_stop_this_one(self):
+        watcher = self.watcher()
+        watcher.directory.mkdir(parents=True, exist_ok=True)
+        watcher.stopping.touch()
+
+        self.assertEqual(watcher.once(), 0)
+
+        self.assertEqual(self.reviews, [HEAD_A])
+
+    def test_withdraws_stale_approvals_before_reviewing_anything(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B)
+        order = []
+        self.gitlab.writes = order
+
+        def review(*args, **kwargs):
+            order.append(("REVIEW", "", None))
+            return self.review(*args, **kwargs)
+
+        with mock.patch.object(watch, "review_snapshot", review):
+            self.watcher().once()
+
+        self.assertEqual(order[0], ("POST", f"{ENDPOINT}/unapprove", {}))
+        self.assertIn(("REVIEW", "", None), order)
+
+    def test_does_not_retry_an_approval_gitlab_refused_for_the_same_head(self):
+        self.gitlab.fail_approve = True
+
+        self.assertEqual(self.watcher().once(), 0)
+        self.watcher().once()
+
+        self.assertEqual(len(self.approvals()), 1)
+        self.assertFalse((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_records_an_approval_that_went_through_although_the_call_failed(self):
+        self.gitlab.fail_approve = True
+        self.gitlab.approved_by = [ME]
+
+        self.watcher().once()
+
+        self.assertTrue((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_withdraws_without_the_approve_flag(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B)
+        watcher = self.watcher()
+        watcher.args.approve = False
+
+        watcher.once()
+
+        self.assertIn(("POST", f"{ENDPOINT}/unapprove", {}), self.gitlab.writes)
 
     def test_exits_0_at_once_while_another_pass_holds_the_lock(self):
         watcher = self.watcher()
