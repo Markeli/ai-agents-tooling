@@ -106,14 +106,19 @@ internal sealed partial class Launcher(
 			cancellationToken);
 		if (result.Succeeded)
 		{
-			// A directly mounted .git can set core.worktree: a top level that doesn't contain the path isn't its repository
+			// A directly mounted .git can set core.worktree and so name any directory as the top level: such a repository
+			// isn't cloned, nor is one whose top level doesn't contain the path
 			var top = result.StdOut.TrimEnd('\r', '\n');
 			var directory = await ResolveDirectoryAsync(options.Path, cancellationToken);
-			if (directory != top && !directory.StartsWith(Path.TrimEndingDirectorySeparator(top) + "/", StringComparison.Ordinal))
+			var worktree = await runner.RunAsync(
+				new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path, "config", "--get", "core.worktree"]),
+				cancellationToken);
+			if (worktree.ExitCode != 1
+				|| (directory != top && !directory.StartsWith(Path.TrimEndingDirectorySeparator(top) + "/", StringComparison.Ordinal)))
 			{
 				throw new LauncherException(
-					$"git reports {top} as the repository of {directory}, which isn't inside it; check core.worktree in "
-					+ $"{directory}'s .git, or use --direct");
+					$"won't clone {top} for {directory}: its git configuration sets core.worktree or the top level doesn't "
+					+ "contain the path (check .git/config there), or use --direct");
 			}
 
 			return SandboxSource.CloneOf(top);

@@ -22,6 +22,7 @@ internal sealed class LauncherFixture
 			.On("sbx settings get ssh.agentSocketPath", 0, $"{Socket}\n")
 			.On("sbx ls", _ => new ProcessResult(0, Exists ? $"SANDBOX   AGENT\n{Name}   claude\n" : "SANDBOX   AGENT\n"))
 			.On($"sbx inspect {Name} --json", _ => new ProcessResult(0, Inspect))
+			.OnProgram("git", spec => spec.Arguments is [.., "config", "--get", "core.worktree"] ? new ProcessResult(1) : null)
 			.OnProgram("sh", spec => spec.Arguments is ["-c", "cd -- \"$1\" && pwd -P", "sh", var path]
 				? new ProcessResult(0, $"{path.TrimEnd('/')}\n")
 				: null)

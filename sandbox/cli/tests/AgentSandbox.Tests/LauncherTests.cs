@@ -18,6 +18,7 @@ public sealed class LauncherTests
 		fixture.Runner.CommandLines.Should().Equal(
 			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel",
 			"sh -c cd -- \"$1\" && pwd -P sh /work/app",
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app config --get core.worktree",
 			"sbx settings get ssh.agentSocketPath",
 			"sbx ls",
 			"sbx secret set github --sandbox app --command lookup agent/personal-github",
@@ -117,7 +118,8 @@ public sealed class LauncherTests
 			$"invalid sandbox name '{name}': use lowercase letters, digits and hyphens, starting with a letter or digit");
 		fixture.Runner.CommandLines.Should().Equal(
 			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel",
-			"sh -c cd -- \"$1\" && pwd -P sh /work/app");
+			"sh -c cd -- \"$1\" && pwd -P sh /work/app",
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app config --get core.worktree");
 		fixture.SshAgent.Loads.Should().BeEmpty();
 	}
 
@@ -167,7 +169,22 @@ public sealed class LauncherTests
 		var act = () => fixture.RunAsync(Defaults);
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
-			$"git reports {top} as the repository of /work/app, which isn't inside it; check core.worktree in /work/app's .git, or use --direct");
+			$"won't clone {top} for /work/app: its git configuration sets core.worktree or the top level doesn't contain the path (check .git/config there), or use --direct");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx"));
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(128)]
+	public async Task Refuses_a_repository_whose_core_worktree_is_set_or_unreadable(int exitCode)
+	{
+		var fixture = new LauncherFixture();
+		fixture.Runner.On("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel", 0, "/work\n");
+		fixture.Runner.On("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app config --get core.worktree", exitCode, "/work\n");
+
+		var act = () => fixture.RunAsync(Defaults);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("won't clone /work for /work/app");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx"));
 	}
 
