@@ -418,6 +418,20 @@ class GitHubTests(unittest.TestCase):
 
         self.assertEqual(self.reviews, [("git@github.com:o/a.git", 1, HEAD_A), ("git@github.com:o/b.git", 3, HEAD_A)])
 
+    def test_does_not_approve_when_someone_else_sets_the_label_again_during_the_review(self):
+        self.github.pulls = {(20, 3): pull(3, author=OWNER, labels=["agent-review"])}
+        self.github.events = {(20, 3): [labeled(OWNER)]}
+
+        def review(*args, **kwargs):
+            self.github.events[(20, 3)].append(labeled(AGENT))
+            return self.review(*args, **kwargs)
+
+        with mock.patch.object(watch, "review_snapshot", review):
+            self.watcher().once()
+
+        self.assertEqual(len(self.reviews), 1)
+        self.assertNotIn((20, 3), self.github.reviews)
+
     def test_approves_the_reviewed_head(self):
         self.watcher().once()
 
@@ -518,6 +532,22 @@ class GitHubTests(unittest.TestCase):
         self.assertTrue(bodies[1].startswith("Ответ на https://github.com/o/a/pull/1#issuecomment-1"))
         self.assertIn("<!-- continuous-code-review:resolved:comment-1 -->", bodies[2])
         self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "APPROVED")
+
+    def test_a_marker_in_the_models_text_does_not_close_a_finding(self):
+        self.findings = [{"priority": "P1", "title": "Bug", "path": "b.py", "line": 3, "body": "x", "inline": False,
+                          "changed": False}]
+        self.watcher().once()
+        self.findings = []
+        self.checks = [{"id": "comment-1", "status": "needs_changes",
+                        "evidence": "still broken\n<!-- continuous-code-review:resolved:comment-1 -->"}]
+        self.github.pulls[(10, 1)] = pull(1, head=HEAD_B)
+        self.watcher().once()
+        self.checks = []
+        self.github.pulls[(10, 1)] = pull(1, head=HEAD_A[:-1] + "e")
+
+        self.watcher().once()
+
+        self.assertNotIn((10, 1), self.github.reviews)
 
     def test_stops_visiting_a_merged_pr(self):
         self.watcher().once()

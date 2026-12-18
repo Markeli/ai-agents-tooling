@@ -154,6 +154,8 @@ def note_marker(kind, revision, key):
 def safe_comment(text):
     # Prevent a model response from becoming a GitLab quick action or a ping.
     text = re.sub(r"(?m)^(\s*)/", r"\1\\/", text.strip())
+    # Nor a marker of the bot's own: those decide which threads are open and which notes were posted
+    text = text.replace("<!--", "&lt;!--")
     return re.sub(r"(?<![\w/])@(?=[\w.-])", "@\u200b", text)
 
 
@@ -383,13 +385,13 @@ class GitHub:
                     result[key] = {"web_url": pr["html_url"], "title": pr["title"]}
         return result
 
-    def wanted(self, path, number, author, labels):
+    def wanted(self, path, number, author, labels, fresh=False):
         if author in self.args.author:
             return True
         if self.args.label not in labels:
             return False
         key = (path, int(number))
-        if key not in self.wanted_cache:
+        if fresh or key not in self.wanted_cache:
             # Anyone with triage rights can label: only the label's last setter counts
             events = self.api(f"{path}/issues/{int(number)}/events?per_page=100", many=".[]")
             setters = [(event.get("actor") or {}).get("login") for event in events
@@ -421,7 +423,9 @@ class GitHub:
                 "diff_refs": {"base_sha": base, "start_sha": base, "head_sha": head}}
 
     def requested(self, mr):
-        return self.wanted(self.path((mr["project_id"], mr["iid"]))[0], mr["iid"], mr["author"], mr["labels"])
+        # Read again: the label can change while a review runs for minutes
+        return self.wanted(self.path((mr["project_id"], mr["iid"]))[0], mr["iid"], mr["author"], mr["labels"],
+                           fresh=True)
 
     def threads(self, key):
         path, number = self.path(key)
@@ -448,7 +452,7 @@ class GitHub:
             self.comment_urls[thread] = comment.get("html_url")
             result.append({"id": thread, "notes": [
                 {"author": {"username": author}, "body": comment["body"], "system": False, "resolvable": finding,
-                 "resolved": any(resolved_marker(thread) in body for body in own)}]})
+                 "resolved": any(resolved_marker(thread) in body.splitlines() for body in own)}]})
         return result
 
     def reply(self, key, thread, body):
