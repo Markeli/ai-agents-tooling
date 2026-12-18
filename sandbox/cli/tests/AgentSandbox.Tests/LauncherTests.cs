@@ -16,7 +16,7 @@ public sealed class LauncherTests
 		exitCode.Should().Be(0);
 		fixture.SshAgent.Loads.Should().Equal((LauncherFixture.Socket, "/home/owner/.ssh/markeli_agent"));
 		fixture.Runner.CommandLines.Should().Equal(
-			"git -C /work/app rev-parse --show-toplevel",
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel",
 			"sbx settings get ssh.agentSocketPath",
 			"sbx ls",
 			"sbx secret set github --sandbox app --command lookup agent/personal-github",
@@ -114,7 +114,7 @@ public sealed class LauncherTests
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			$"invalid sandbox name '{name}': use lowercase letters, digits and hyphens, starting with a letter or digit");
-		fixture.Runner.CommandLines.Should().Equal("git -C /work/app rev-parse --show-toplevel");
+		fixture.Runner.CommandLines.Should().Equal("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel");
 		fixture.SshAgent.Loads.Should().BeEmpty();
 	}
 
@@ -123,7 +123,7 @@ public sealed class LauncherTests
 	{
 		var fixture = new LauncherFixture();
 		fixture.Runner.On(
-			"git -C /elsewhere rev-parse --show-toplevel",
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /elsewhere rev-parse --show-toplevel",
 			new ProcessResult(128, StdErr: "fatal: cannot change to '/elsewhere': No such file or directory\n"));
 
 		var act = () => fixture.RunAsync(Defaults with { Path = "/elsewhere" });
@@ -132,7 +132,7 @@ public sealed class LauncherTests
 		error.ExitCode.Should().Be(128);
 		error.HasMessage.Should().BeFalse("git's message is shown instead");
 		fixture.Error.ToString().Should().Be("fatal: cannot change to '/elsewhere': No such file or directory\n");
-		fixture.Runner.CommandLines.Should().Equal("git -C /elsewhere rev-parse --show-toplevel");
+		fixture.Runner.CommandLines.Should().Equal("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /elsewhere rev-parse --show-toplevel");
 	}
 
 	[Fact]
@@ -151,7 +151,7 @@ public sealed class LauncherTests
 		var fixture = new LauncherFixture("work");
 		fixture.Runner
 			.On(
-				"git -C /work rev-parse --show-toplevel",
+				"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work rev-parse --show-toplevel",
 				new ProcessResult(128, StdErr: "fatal: not a git repository (or any of the parent directories): .git\n"))
 			.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work", _ =>
 			{
@@ -457,14 +457,14 @@ public sealed class LauncherTests
 	public async Task Recreate_removes_a_direct_sandbox_without_the_unpushed_check_and_switches_it_to_a_clone()
 	{
 		var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.DirectInspect("/work/app") };
-		fixture.Runner.On("git -C /work/app remote get-url sandbox-app", 2);
+		fixture.Runner.On("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app remote get-url sandbox-app", 2);
 
 		(await fixture.RunAsync(Defaults with { Recreate = true })).Should().Be(0);
 
 		fixture.Runner.CommandLines.Should().ContainInOrder(
 			"sbx inspect app --json",
 			"sbx exec app true",
-			"git -C /work/app remote get-url sandbox-app",
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app remote get-url sandbox-app",
 			"sbx rm app",
 			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.Contains("fetch"));
@@ -505,7 +505,7 @@ public sealed class LauncherTests
 	public async Task Recreate_keeps_a_direct_sandbox_whose_directory_has_the_clone_remote()
 	{
 		var fixture = new LauncherFixture { Exists = true, Inspect = LauncherFixture.DirectInspect("/work/app") };
-		fixture.Runner.On("git -C /work/app remote get-url sandbox-app", 0, "git://127.0.0.1:1234/\n");
+		fixture.Runner.On("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app remote get-url sandbox-app", 0, "git://127.0.0.1:1234/\n");
 
 		var act = () => fixture.RunAsync(Defaults with { Recreate = true });
 

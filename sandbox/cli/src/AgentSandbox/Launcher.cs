@@ -14,6 +14,10 @@ internal sealed partial class Launcher(
 	// The built-in agent name sbx resolves to its published v3 kit; the embedded kit is a mixin for it
 	private const string Agent = "claude";
 
+	// A directly mounted directory's .git is writable from the sandbox: git on the host must not run the hooks or the
+	// fsmonitor command it may have set there
+	private static readonly string[] GitInSandboxDirectory = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
 	private static readonly (string Service, string KeychainItem)[] Secrets =
 	[
 		("github", "agent/personal-github"),
@@ -95,7 +99,7 @@ internal sealed partial class Launcher(
 
 		// git's messages are translated: the C locale keeps "not a git repository" recognisable
 		var result = await runner.RunAsync(
-			new ProcessSpec("git", ["-C", options.Path, "rev-parse", "--show-toplevel"])
+			new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", options.Path, "rev-parse", "--show-toplevel"])
 			{
 				Environment = new Dictionary<string, string> { ["LC_ALL"] = "C" },
 			},
@@ -215,7 +219,8 @@ internal sealed partial class Launcher(
 		}
 
 		var remote = await runner.RunAsync(
-			new ProcessSpec("git", ["-C", workspace, "remote", "get-url", $"sandbox-{name}"]), cancellationToken);
+			new ProcessSpec("git", [.. GitInSandboxDirectory, "-C", workspace, "remote", "get-url", $"sandbox-{name}"]),
+			cancellationToken);
 		if (remote.Succeeded)
 		{
 			throw new LauncherException(

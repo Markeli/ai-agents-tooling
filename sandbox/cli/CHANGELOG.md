@@ -11,7 +11,9 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 - `--direct` mounts the path itself (`sbx create` without `--clone`) instead of cloning its repository, so a sandbox
   can work on a directory that isn't a repository, such as a parent directory of several (#10,
   docs/specs/2026-10-16-sandbox-direct-mode.md). A path that isn't inside a git repository is mounted directly without
-  it, with a notice on stderr. The argument is now `PATH` instead of `REPO_PATH`.
+  it, with a notice on stderr. The argument is now `PATH` instead of `REPO_PATH`. The sandbox can write a mounted
+  repository's `.git`, so the launcher's git calls in such a directory run with hooks and `core.fsmonitor` turned off;
+  the README says what that leaves to the owner.
 
 ### Changed
 

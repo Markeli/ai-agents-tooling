@@ -271,6 +271,13 @@ An existing sandbox is attached to only when it was made the same way from the s
 `--recreate` is also how a sandbox switches between modes or paths. Spec:
 `docs/specs/2026-10-16-sandbox-direct-mode.md`.
 
+Direct mode gives up the clone's isolation: the sandbox can write the mounted repositories' `.git` too, so a hook or a
+`core.fsmonitor`/`core.sshCommand` setting it leaves there runs on the Mac the next time git runs in that directory
+there. The launcher's own git calls in such a directory turn hooks and fsmonitor off; your git, editor and IDE don't.
+Use clone mode for a repository you also work in on the Mac, and direct mode for directories only the sandbox uses,
+such as the reviewer's (docs/specs/2026-12-18-reviewer-bot.md), or check `.git/config` and `.git/hooks` before using
+git there yourself.
+
 ### Several sandboxes for one repository
 
 Pass `--name NAME` to run more than one sandbox against the same repository in parallel — e.g. to work on two

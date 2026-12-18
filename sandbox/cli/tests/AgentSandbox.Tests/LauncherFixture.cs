@@ -18,7 +18,7 @@ internal sealed class LauncherFixture
 	{
 		Name = name;
 		Runner
-			.On($"git -C {Repo} rev-parse --show-toplevel", 0, $"{Repo}\n")
+			.On($"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C {Repo} rev-parse --show-toplevel", 0, $"{Repo}\n")
 			.On("sbx settings get ssh.agentSocketPath", 0, $"{Socket}\n")
 			.On("sbx ls", _ => new ProcessResult(0, Exists ? $"SANDBOX   AGENT\n{Name}   claude\n" : "SANDBOX   AGENT\n"))
 			.On($"sbx inspect {Name} --json", _ => new ProcessResult(0, Inspect))
