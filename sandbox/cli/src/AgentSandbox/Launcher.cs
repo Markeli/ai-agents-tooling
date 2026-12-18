@@ -106,7 +106,17 @@ internal sealed partial class Launcher(
 			cancellationToken);
 		if (result.Succeeded)
 		{
-			return SandboxSource.CloneOf(result.StdOut.TrimEnd('\r', '\n'));
+			// A directly mounted .git can set core.worktree: a top level that doesn't contain the path isn't its repository
+			var top = result.StdOut.TrimEnd('\r', '\n');
+			var directory = await ResolveDirectoryAsync(options.Path, cancellationToken);
+			if (directory != top && !directory.StartsWith(Path.TrimEndingDirectorySeparator(top) + "/", StringComparison.Ordinal))
+			{
+				throw new LauncherException(
+					$"git reports {top} as the repository of {directory}, which isn't inside it; check core.worktree in "
+					+ $"{directory}'s .git, or use --direct");
+			}
+
+			return SandboxSource.CloneOf(top);
 		}
 
 		if (!result.StdErr.Contains("not a git repository", StringComparison.Ordinal))

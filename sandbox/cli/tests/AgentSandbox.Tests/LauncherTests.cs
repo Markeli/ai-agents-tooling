@@ -17,6 +17,7 @@ public sealed class LauncherTests
 		fixture.SshAgent.Loads.Should().Equal((LauncherFixture.Socket, "/home/owner/.ssh/markeli_agent"));
 		fixture.Runner.CommandLines.Should().Equal(
 			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel",
+			"sh -c cd -- \"$1\" && pwd -P sh /work/app",
 			"sbx settings get ssh.agentSocketPath",
 			"sbx ls",
 			"sbx secret set github --sandbox app --command lookup agent/personal-github",
@@ -114,7 +115,9 @@ public sealed class LauncherTests
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			$"invalid sandbox name '{name}': use lowercase letters, digits and hyphens, starting with a letter or digit");
-		fixture.Runner.CommandLines.Should().Equal("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel");
+		fixture.Runner.CommandLines.Should().Equal(
+			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel",
+			"sh -c cd -- \"$1\" && pwd -P sh /work/app");
 		fixture.SshAgent.Loads.Should().BeEmpty();
 	}
 
@@ -133,6 +136,39 @@ public sealed class LauncherTests
 		error.HasMessage.Should().BeFalse("git's message is shown instead");
 		fixture.Error.ToString().Should().Be("fatal: cannot change to '/elsewhere': No such file or directory\n");
 		fixture.Runner.CommandLines.Should().Equal("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /elsewhere rev-parse --show-toplevel");
+	}
+
+	[Theory]
+	[InlineData("/work/app/src", "/work/app")]
+	[InlineData("/work/app/src/a", "/work")]
+	public async Task Clones_the_repository_that_contains_the_path(string path, string top)
+	{
+		var fixture = new LauncherFixture();
+		fixture.Runner.On($"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C {path} rev-parse --show-toplevel", 0, $"{top}\n");
+		fixture.Runner.On($"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude {top}", _ =>
+		{
+			fixture.Exists = true;
+			return new ProcessResult(0);
+		});
+
+		(await fixture.RunAsync(Defaults with { Path = path, Name = "app" })).Should().Be(0);
+
+		fixture.Runner.CommandLines.Should().Contain(c => c.StartsWith("sbx create --clone") && c.EndsWith($" {top}"));
+	}
+
+	[Theory]
+	[InlineData("/elsewhere/secret")]
+	[InlineData("/work/ap")]
+	public async Task Refuses_a_repository_that_does_not_contain_the_path(string top)
+	{
+		var fixture = new LauncherFixture();
+		fixture.Runner.On("git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app rev-parse --show-toplevel", 0, $"{top}\n");
+
+		var act = () => fixture.RunAsync(Defaults);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			$"git reports {top} as the repository of /work/app, which isn't inside it; check core.worktree in /work/app's .git, or use --direct");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx"));
 	}
 
 	[Fact]
