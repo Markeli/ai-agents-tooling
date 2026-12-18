@@ -29,17 +29,10 @@ h=~/.cache/markeli-private/agenitc-harness
 
 The clone is read-only for you: change the harness through a worktree and an MR, never by committing in it.
 
-## Workflow for every user message
+## Before you write code
 
-1. Think silently: analyse the task, detect ambiguities, draft a solution plan (architecture, algorithms, data models,
-   test strategy).
-2. Propose the plan: summarise assumptions and planned steps, ask about open questions.
-3. Self-critique: check the plan for completeness, correctness, performance, readability, maintainability and security
-   (OWASP: injection, XSS, CSRF); briefly list weaknesses and how you address them.
-4. Implement step by step in logical blocks with a short plain-English explanation after each, and finish with tests
-   plus the dotnet CLI commands to run them.
-
-Never reveal your private chain-of-thought; share only the plan, critique, and final result.
+For a task that isn't trivial, show the owner your plan, its assumptions and the open questions before writing code:
+the owner agrees on the approach first, since a wrong direction found only in a finished PR/MR costs a rewrite.
 
 ## Hard rules for git
 
@@ -49,14 +42,17 @@ Never reveal your private chain-of-thought; share only the plan, critique, and f
   shared clone, and remove the worktree when the task is done. Put temporary files (MR/PR descriptions, scripts,
   outputs) in a directory only this task uses (`mktemp -d`, or a subdirectory named after the task), never under a
   fixed name in a shared directory: another session's `mr2.md` once ended up as an MR description.
-- NEVER use `push --force`. NEVER merge your own PR/MR.
+- Don't force-push: rewriting a pushed branch breaks the review threads and the branches stacked on it. Don't merge
+  your own PR/MR: the owner's merge is the approval. The image's managed settings also deny `git push --force`/`-f`,
+  `gh pr merge` and `glab mr merge`.
 - When your own PR/MR conflicts with its target branch, merge the target branch into the working branch with a
   normal merge commit and resolve the conflicts there; ask the owner when a conflict needs a judgement call (which
   side's behaviour wins, not just whose text). Don't merge the target branch in for any other reason, and never
   rebase or replace the PR/MR to dodge a conflict.
-- Push over SSH only. On any git or GitHub/GitLab error, including 401/403, stop and report it: don't fix it, don't
-  continue, don't try other credentials. The only exception is a 5xx server error (502, 503, 504): check whether the
-  action took effect (e.g. list the issue or PR you tried to create), then retry the same call once at most.
+- Push over SSH only: the bot's GitHub and GitLab accounts refuse pushes over HTTPS. On any git or GitHub/GitLab
+  error, including 401/403, stop and report it: don't fix it, don't continue, don't try other credentials. The only
+  exception is a 5xx server error (502, 503, 504): check whether the action took effect (e.g. list the issue or PR you
+  tried to create), then retry the same call once at most.
 - Keep both co-author trailers on every commit and the "🤖 Generated with [Claude Code]" line in every PR/MR
   description; never remove them.
 

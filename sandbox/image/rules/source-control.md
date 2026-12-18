@@ -46,7 +46,12 @@ BREAKING CHANGE: <what breaks and how to migrate>
 - Reply to review comments in their threads; push fixes as new commits.
 - After a merge that releases or deploys, follow the resulting pipelines to the end and report the outcome.
 - Right after opening a PR/MR, watch it with the `/watch-pr` skill until it is merged or closed: it wakes you on the
-  owner's comments, replies, reviews and failed CI.
+  owner's comments, replies, reviews and failed CI. Watching also means the pipeline and the merge state, which
+  `watch-pr` doesn't report yet (spec `docs/specs/2026-12-13-watch-pr-pipeline-and-conflicts.md`): after every push
+  and every event, check the head pipeline's outcome and whether the PR/MR conflicts with its target branch
+  (`glab api projects/<id>/merge_requests/<iid>` → `head_pipeline.status`, `has_conflicts`; `gh pr view --json
+  mergeable,statusCheckRollup`), until it passes; tell the owner when it passes after a failure, is cancelled, waits
+  for a manual job or runs over an hour; resolve a conflict by the hard git rules of `AGENTS.md`.
 - End every comment, reply and review body you post on a PR/MR with the line
   `<!-- watch-pr session=<$CLAUDE_CODE_SESSION_ID> -->` (the skill explains why).
 
