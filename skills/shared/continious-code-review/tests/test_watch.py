@@ -300,6 +300,7 @@ class FakeGitHub:
         self.writes = []
         self.fail_dismiss = False
         self.fail_resolve = False
+        self.on_approve = lambda: None
 
     def key(self, full_name, number):
         return next(i for i, r in self.repositories.items() if r["full_name"] == full_name), int(number)
@@ -342,6 +343,8 @@ class FakeGitHub:
             state = {"APPROVE": "APPROVED", "COMMENT": "COMMENTED"}[data["event"]]
             reviews.append({"id": len(reviews) + 1, "user": {"login": BOT}, "state": state,
                             "commit_id": data["commit_id"]})
+            if state == "APPROVED":
+                self.on_approve()
             return "{}"
         if match := re.fullmatch(r"reviews/(\d+)/dismissals", tail):
             if self.fail_dismiss:
@@ -432,15 +435,30 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "DISMISSED")
         self.assertEqual(self.github.reviews[(10, 1)][1]["commit_id"], HEAD_B)
 
-    def test_says_the_approval_does_not_cover_a_new_head_when_github_refuses_the_dismissal(self):
+    def test_says_once_that_the_approval_does_not_cover_a_new_head_and_retries_the_refused_dismissal(self):
         self.watcher().once()
         self.github.pulls[(10, 1)] = pull(1, head=HEAD_B, author=OWNER)
         self.github.fail_dismiss = True
 
         self.assertEqual(self.watcher().once(), 0)
+        self.watcher().once()
 
-        comment = self.github.reviews[(10, 1)][-1]
-        self.assertEqual((comment["state"], comment["commit_id"]), ("COMMENTED", HEAD_B))
+        comments = [r for r in self.github.reviews[(10, 1)] if r["state"] == "COMMENTED"]
+        self.assertEqual([r["commit_id"] for r in comments], [HEAD_B])
+        self.assertTrue((self.directory / "10" / "1" / "approved.json").exists())
+
+        self.github.fail_dismiss = False
+        self.watcher().once()
+
+        self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "DISMISSED")
+        self.assertFalse((self.directory / "10" / "1" / "approved.json").exists())
+
+    def test_withdraws_at_once_an_approval_given_while_a_new_head_was_pushed(self):
+        self.github.on_approve = lambda: self.github.pulls.update({(10, 1): pull(1, head=HEAD_B)})
+
+        self.watcher().once()
+
+        self.assertEqual(self.github.reviews[(10, 1)][0]["state"], "DISMISSED")
         self.assertFalse((self.directory / "10" / "1" / "approved.json").exists())
 
     def test_comments_a_finding_on_its_line_on_its_file_or_on_the_pr(self):

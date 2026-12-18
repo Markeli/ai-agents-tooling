@@ -264,7 +264,8 @@ class GitLab:
         data["body"] += f"\n{WATCH_PR_MARKER}"
         self.api(f"{self.endpoint(key)}/discussions", method="POST", data=data)
 
-    def approved(self, key):
+    def approved(self, key, sha=None):
+        # GitLab doesn't say which head an approval was given to; approve's sha already pins it
         approvals = self.api(f"{self.endpoint(key)}/approvals")
         return any(a.get("user", {}).get("username") == self.owner for a in approvals.get("approved_by", []))
 
@@ -277,6 +278,7 @@ class GitLab:
         return True
 
     def unapprove(self, key, mr, sha):
+        """True when the approval is gone; a failure while it stands raises."""
         try:
             self.api(f"{self.endpoint(key)}/unapprove", method="POST", data={})
         except RuntimeError:
@@ -284,6 +286,7 @@ class GitLab:
             # it); otherwise the pass fails and the next one tries again
             if self.approved(key):
                 raise RuntimeError("не удалось отозвать одобрение прежнего коммита") from None
+        return True
 
 
 THREADS = """query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
@@ -449,10 +452,11 @@ class GitHub:
         return [review for review in self.api(f"{path}/pulls/{number}/reviews?per_page=100", many=".[]")
                 if (review.get("user") or {}).get("login") == self.owner]
 
-    def approved(self, key):
-        # The latest verdict counts; a comment changes nothing
-        verdicts = [review["state"] for review in self.reviews(key) if review["state"] != "COMMENTED"]
-        return bool(verdicts) and verdicts[-1] == "APPROVED"
+    def approved(self, key, sha=None):
+        # The latest verdict counts, a comment changes nothing; with sha only an approval of that head
+        verdicts = [review for review in self.reviews(key) if review["state"] != "COMMENTED"]
+        return (bool(verdicts) and verdicts[-1]["state"] == "APPROVED"
+                and sha in (None, verdicts[-1].get("commit_id")))
 
     def approve(self, key, sha):
         path, number = self.path(key)
@@ -460,24 +464,30 @@ class GitHub:
         try:
             self.api(f"{path}/pulls/{number}/reviews", method="POST", data={"event": "APPROVE", "commit_id": sha})
         except RuntimeError:
-            return self.approved(key)
+            return self.approved(key, sha)
         return True
 
+    def stale(self, sha, mr):
+        return f"Одобрение `{sha[:12]}` не относится к `{mr['sha'][:12]}`: новый коммит ещё не проверен."
+
     def unapprove(self, key, mr, sha):
+        """True when every approval of the bot is gone; False when GitHub refused a dismissal and one stands."""
         path, number = self.path(key)
-        message = f"Одобрение `{sha[:12]}` не относится к `{mr['sha'][:12]}`: новый коммит ещё не проверен."
         dismissed = True
         for review in self.reviews(key):
             if review["state"] == "APPROVED":
                 try:
                     self.api(f"{path}/pulls/{number}/reviews/{review['id']}/dismissals", method="PUT",
-                             data={"message": message, "event": "DISMISS"})
+                             data={"message": self.stale(sha, mr), "event": "DISMISS"})
                 except RuntimeError:
                     dismissed = False
-        if not dismissed and self.approved(key):
-            # On a protected branch only admins and the listed users dismiss reviews: say it instead
-            self.api(f"{path}/pulls/{number}/reviews", method="POST",
-                     data={"event": "COMMENT", "commit_id": mr["sha"], "body": f"{message}\n{WATCH_PR_MARKER}"})
+        return dismissed or not self.approved(key)
+
+    def note_stale(self, key, mr, sha):
+        # On a protected branch only admins and the listed users dismiss reviews: say it instead
+        path, number = self.path(key)
+        self.api(f"{path}/pulls/{number}/reviews", method="POST",
+                 data={"event": "COMMENT", "commit_id": mr["sha"], "body": f"{self.stale(sha, mr)}\n{WATCH_PR_MARKER}"})
 
 
 class Watcher:
@@ -625,10 +635,18 @@ class Watcher:
         approved = folder / "approved.json"
         if not approved.exists():
             return
-        sha = json.loads(approved.read_text()).get("sha") or ""
+        record = json.loads(approved.read_text())
+        sha = record.get("sha") or ""
         if sha == mr["sha"]:
             return
-        self.forge.unapprove(key, mr, sha)
+        if not self.forge.unapprove(key, mr, sha):
+            # GitHub refused the dismissal: said once per head, and the record stays so that every pass tries again
+            if record.get("noted") != mr["sha"]:
+                self.forge.note_stale(key, mr, sha)
+                save_json(approved, dict(record, noted=mr["sha"]))
+                print(f"{self.forge.sign}{mr['iid']} {mr['sha'][:12]}: {self.forge.name} не дал отозвать одобрение.",
+                      flush=True)
+            return
         approved.unlink()
         print(f"{self.forge.sign}{mr['iid']} {mr['sha'][:12]}: одобрение прежнего коммита отозвано.", flush=True)
 
@@ -653,6 +671,8 @@ class Watcher:
             return
         save_json(approved, {"sha": mr["sha"]})
         print(f"{self.forge.sign}{mr['iid']} {mr['sha'][:12]}: одобрено.", flush=True)
+        # A head pushed while approving: GitHub keeps an approval of an older commit_id, so withdrawn at once
+        self.withdraw_stale_approval(key, self.forge.request(key), folder)
 
     def publish(self, key, mr, refs, revision, review, tracked, assigned):
         threads = self.forge.threads(key)
