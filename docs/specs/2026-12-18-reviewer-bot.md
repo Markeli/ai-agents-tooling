@@ -189,14 +189,16 @@ Same host, first iteration:
 - `watch-pr` tests: a reviewer comment without a marker is an event.
 - By hand, before merging the implementation: in the reviewer sandbox `ssh-add -l` finds no agent and `git fetch`
   over HTTPS works on GitHub and GitLab.com (or the archive fallback is used); a token from the real App; the
-  reviewer approving a test PR on GitHub and an MR on GitLab.com; whether the approval counts when the owner turns that on, written into the PR.
+  reviewer approving a test PR on GitHub and an MR on GitLab.com; whether the approval counts when the owner turns
+  that on, written into the PR.
 
 ## Rollout
 
 1. The owner creates the App and the service account and fills the Keychain (Appendix).
 2. #64 is merged.
-3. Implementation PRs: `agent-sandbox` with the reviewer kit (minor version, CHANGELOG), the skill's GitHub support and approving, the image
-   (`watch-pr` authors, the bot rule, the skill in the image if the reviewer sandbox needs it there; image CHANGELOG).
+3. Implementation PRs: `agent-sandbox` with the reviewer kit (minor version, CHANGELOG), the skill's GitHub support
+   and approving, the image (`watch-pr` authors, the bot rule, the skill in the image if the reviewer sandbox needs it
+   there; image CHANGELOG).
 4. The owner updates `agent-sandbox`, starts `agent-sandbox --reviewer` in a repository and decides on branch
    protection.
 
