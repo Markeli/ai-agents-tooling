@@ -78,16 +78,18 @@ internal sealed partial class Launcher(
 				options.ForcePull ? "always" : "missing", "--name", name, "--template", settings.Image, Agent, "--kit",
 				kitDirectory, .. source.IsNone ? Array.Empty<string>() : [source.Path]];
 			await RunInteractiveOrExitAsync(Sbx(create), cancellationToken);
+		}
 
-			if (kit.ManagedSettings is { } managed)
-			{
-				await InstallManagedSettingsAsync(name, kit.Name, managed, cancellationToken);
-			}
+		// On every run, not only at creation: a sandbox whose install failed, or whose file is gone, gets it back before
+		// anyone attaches or a schedule resumes
+		if (kit.ManagedSettings is { } managed)
+		{
+			await ManagedSettings.InstallAsync(runner, name, kit.Name, managed, cancellationToken);
+		}
 
-			if (scheduled)
-			{
-				await schedule.ReloadAsync(name, settings.Schedule, cancellationToken);
-			}
+		if (scheduled)
+		{
+			await schedule.ReloadAsync(name, settings.Schedule, cancellationToken);
 		}
 
 		await PrintImageAsync(name, cancellationToken);
@@ -123,22 +125,6 @@ internal sealed partial class Launcher(
 			: workspace;
 		Directory.CreateDirectory(path);
 		return options with { Path = path, Direct = true };
-	}
-
-	// The kit's deny rules and the like: Claude Code merges managed-settings.d after the image's managed-settings.json.
-	// Passed base64-encoded as an argument, so no quoting and no stdin through sbx exec
-	private async Task InstallManagedSettingsAsync(string name, string kit, string content, CancellationToken cancellationToken)
-	{
-		var target = $"/etc/claude-code/managed-settings.d/50-{kit}.json";
-		var result = await runner.RunAsync(
-			Sbx("exec", name, "sh", "-c", "printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\"", "sh",
-				Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(content)), target),
-			cancellationToken);
-		if (!result.Succeeded)
-		{
-			throw new LauncherException(
-				$"cannot install the managed settings of kit {kit} in {name} ({target}): {result.StdOut}{result.StdErr}".TrimEnd());
-		}
 	}
 
 	/// <summary>The directory name, lowercased, with dots and underscores turned into hyphens.</summary>

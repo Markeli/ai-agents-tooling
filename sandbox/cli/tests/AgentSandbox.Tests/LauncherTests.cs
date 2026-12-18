@@ -670,6 +670,38 @@ public sealed class LauncherTests
 	}
 
 	[Fact]
+	public async Task Installs_the_kits_managed_settings_again_when_attaching_to_an_existing_sandbox()
+	{
+		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = """{"host_mounts": []}""" };
+		fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev"), "{}");
+		var install = $"sbx exec rev sh -c printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\" sh e30= "
+			+ "/etc/claude-code/managed-settings.d/50-rev-kit.json";
+		fixture.Runner.On(install, 0);
+
+		(await fixture.RunAsync(new LauncherOptions { Kit = "rev-kit", NoWorkspace = true })).Should().Be(0);
+
+		fixture.Runner.CommandLines.Should().ContainInOrder(install, "sbx run --name rev");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx create"));
+	}
+
+	[Fact]
+	public async Task Does_not_attach_when_the_managed_settings_cannot_be_installed()
+	{
+		var fixture = new LauncherFixture("rev") { Exists = true, Inspect = """{"host_mounts": []}""" };
+		fixture.Kits["rev-kit"] = new ResolvedKit("rev-kit", new KitProfile([], "rev"), "{}");
+		fixture.Runner.OnProgram("sbx", spec => spec.Arguments is ["exec", "rev", "sh", "-c", var script, ..] && script.Contains("install")
+			? new ProcessResult(1, StdErr: "sudo: a password is required")
+			: null);
+
+		var act = () => fixture.RunAsync(new LauncherOptions { Kit = "rev-kit", NoWorkspace = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"cannot install the managed settings of kit rev-kit in rev (/etc/claude-code/managed-settings.d/50-rev-kit.json): "
+			+ "sudo: a password is required");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx run"));
+	}
+
+	[Fact]
 	public async Task Mounts_the_kits_workspace_directly_when_no_path_is_given()
 	{
 		var workspace = Directory.CreateTempSubdirectory("agent-sandbox-kit-workspace-").FullName;

@@ -70,6 +70,23 @@ public sealed class ScheduleTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Start_installs_the_kits_managed_settings_before_loading_the_job()
+	{
+		var install = $"sbx exec {Name} sh -c printf %s \"$1\" | base64 -d | sudo install -D -m 0644 /dev/stdin \"$2\" sh e30= "
+			+ "/etc/claude-code/managed-settings.d/50-markeli-reviewer-claude.json";
+		_runner.On(install, 0);
+		var settings = Settings with
+		{
+			LoadKit = (kit, _) => Task.FromResult(
+				new ResolvedKit(kit, new KitProfile([], Name, Schedule: new KitSchedule(30, KitCommand)), "{}")),
+		};
+
+		(await NewSchedule().StartAsync(new ScheduleStartOptions(Name), settings, TestContext.Current.CancellationToken)).Should().Be(0);
+
+		_runner.CommandLines.Should().ContainInOrder(install, $"launchctl bootstrap gui/501 {Settings.PlistFile(Name)}");
+	}
+
+	[Fact]
 	public async Task Start_takes_the_command_and_interval_given()
 	{
 		await StartAsync(new ScheduleStartOptions(Name, 600, "make check & echo <done>"));

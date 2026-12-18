@@ -54,8 +54,9 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 			throw new LauncherException($"no sandbox {options.Name} (sbx inspect, exit {inspect.ExitCode}); create it first");
 		}
 
-		var (kit, directory) = ReadInspect(inspect.StdOut, options.Name);
-		var defaults = kit is null ? null : (await settings.LoadKit(kit, cancellationToken)).Profile.Schedule;
+		var (kitName, directory) = ReadInspect(inspect.StdOut, options.Name);
+		var kit = kitName is null ? null : await settings.LoadKit(kitName, cancellationToken);
+		var defaults = kit?.Profile.Schedule;
 		var every = options.Every ?? defaults?.Every
 			?? throw new LauncherException($"the kit of {options.Name} has no schedule: give --every");
 		var command = options.Command ?? defaults?.Command
@@ -63,6 +64,12 @@ internal sealed class Schedule(IProcessRunner runner, IBotSshAgent sshAgent, Tim
 		if (every <= 0)
 		{
 			throw new LauncherException("--every must be a positive number of seconds");
+		}
+
+		// The kit's deny rules are in place before the first run, whatever happened to the sandbox since its creation
+		if (kit?.ManagedSettings is { } managed)
+		{
+			await ManagedSettings.InstallAsync(runner, options.Name, kit.Name, managed, cancellationToken);
 		}
 
 		await LoadAsync(settings, options.Name, Plist(settings, options.Name, directory, command, every), cancellationToken);
