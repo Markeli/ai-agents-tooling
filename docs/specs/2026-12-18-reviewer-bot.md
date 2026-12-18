@@ -1,0 +1,223 @@
+# Reviewer bot with its own identity on GitHub and GitLab
+
+- Status: Approved
+- Date: 2026-12-18
+- ADRs: [0006](../adr/0006-give-the-reviewer-bot-its-own-github-app.md) (introduced)
+- Depends on: [#64](https://github.com/Markeli/ai-agents-tooling/pull/64), the `continious-code-review` skill
+
+## Problem and goal
+
+The owner runs a sandbox session that reviews PRs/MRs with the skill from #64. It can only post as the identity of
+its sandbox: `markeli-agent`, which also writes the code, or the owner. In a thread nobody can tell the reviewer from
+the author, the bot that wrote the code isn't woken by the review, and an approval can't be told apart from the
+owner's.
+
+Goal: the reviewer posts and approves as an identity of its own (`markeli-reviewer[bot]` on GitHub, the
+`markeli-reviewer` service account on GitLab), started with one `agent-sandbox` command on the same Mac as the other
+sandboxes. It approves when it agrees with the change; whether that approval counts for merging is set by the owner in
+each repository.
+
+## Scope
+
+In scope:
+
+- `agent-sandbox`: a reviewer sandbox per repository with the reviewer's secrets, and a command that mints a GitHub
+  App installation token for `sbx secret set --command`.
+- The review skill from #64: GitHub support, which PRs/MRs it takes, approving.
+- The bot's side: the reviewer in the `watch-pr` authors, and a rule on how `markeli-agent` handles its comments.
+- Owner setup: the GitHub App, the GitLab service account, the Keychain items (Appendix).
+
+Out of scope (non-goals):
+
+- Running the reviewer on another host or in CI; the first iteration shares the Mac with the other sandboxes.
+- Branch protection settings: the owner decides per repository whether the reviewer's approval counts.
+- Merging, pushing, labelling or changing reviewers from the reviewer; reviewing repositories of other owners.
+- Linux and Windows hosts (`agent-sandbox` is macOS-only, issue #28).
+
+## Requirements
+
+Functional:
+
+1. `agent-sandbox --reviewer [other options] [REPO_PATH]` creates (once) and attaches to the reviewer sandbox of the
+   repository, named `<name>-reviewer` (with `--name`, `<NAME>-reviewer`). It is created like the bot's sandbox (clone
+   mode, same image and kit) with two sandbox-scoped secrets instead of the bot's:
+   - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
+     agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
+     (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
+   - `gitlab`: `--command` with the Keychain lookup of `agent/reviewer-gitlab`, like the bot's secrets.
+   The ids come from `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID`. A missing variable or
+   Keychain item stops the command before `sbx create` with what is missing and the Appendix step that sets it up.
+   `--recreate`, `--no-attach`, `--yes`, `--force-pull` and `-- AGENT_ARGS` work as for the bot's sandbox.
+2. `agent-sandbox github-app-token --app-id <id> --installation-id <id> --key-item <item>` prints a GitHub App
+   installation token and nothing else on stdout:
+   - reads the private key from the Keychain item, which holds the PEM file base64-encoded so that the value is one
+     line (`security -w` prints a value with line breaks as hex);
+   - signs a JWT with RS256 (`iss` the app id, `iat` 60 seconds ago against clock skew, `exp` 9 minutes ahead);
+   - `POST https://api.github.com/app/installations/<id>/access_tokens` asking only for `pull_requests: write`,
+     `contents: read`, `issues: read`, `checks: read`, `metadata: read`;
+   - on any error writes `agent-sandbox: <message>` to stderr (GitHub's message, never the key or the JWT) and exits 1.
+3. The review skill on GitHub takes an open, non-draft PR of the repository when:
+   - its author is `markeli-agent`, or
+   - it has the label `agent-review` and the last `labeled` event for that label is by the owner (`Markeli`); a label
+     set by anyone else is ignored.
+   On GitLab it takes an open, non-draft MR whose reviewers include the reviewer's own user (the `reviewer` role of
+   #64, with the service account as the user). Once taken, a PR/MR stays tracked for the reviewer's own threads as in
+   #64, also after the label or the reviewer assignment is removed, but gets no new reviews.
+4. The skill approves when it agrees: the review of the current head commit has no findings and none of the
+   reviewer's own threads is open.
+   - GitHub: `POST /repos/{owner}/{repo}/pulls/{n}/reviews` with `event: APPROVE` and `commit_id` set to the reviewed
+     head; GitLab: `POST /projects/:id/merge_requests/:iid/approve` with `sha` set to the reviewed head.
+   - No second approval of a head it has already approved.
+   - When a later head gets findings after an approval: on GitLab `unapprove`; on GitHub a `COMMENT` review that says
+     the approval of `<sha>` no longer holds, and a dismissal of its own approval (`PUT .../reviews/{id}/dismissals`)
+     when GitHub allows one.
+5. The reviewer never requests changes, merges, pushes, closes, labels or changes reviewers. Its findings stay comments.
+6. `sandbox/image/watch-pr/authors` lists `github.com markeli-reviewer[bot]` and `gitlab.com markeli-reviewer`, so the
+   reviewer's comments, replies and reviews wake the bot's `watch-pr`. `rules/source-control.md` tells the bot to
+   answer every reviewer thread in place: fix it, or say why not. The reviewer is a reviewer, not the owner: it can't
+   widen the task, and when the two disagree the bot asks the owner instead of following either side.
+
+Non-functional:
+
+1. The App's private key and the service account's token stay in the host's Keychain; inside the VM the proxy
+   injects a token the reviewer can't read, as it does for `markeli-agent`.
+2. A GitHub installation token lives one hour; the 50-minute refresh renews it before it expires.
+3. The skill's run budget from #64 (at most three model runs per PR/MR unless a P0 is open) also bounds the
+   back-and-forth between the reviewer and the bot.
+
+## Acceptance scenarios
+
+```gherkin
+Scenario: The bot's PR is reviewed and approved
+  Given the reviewer sandbox of the repository is watching
+  And markeli-agent opens a PR
+  When the reviewer finds nothing
+  Then markeli-reviewer[bot] approves the PR at its head commit
+  And the owner sees the approval next to their own review state
+
+Scenario: A finding is fixed and then approved
+  Given markeli-reviewer[bot] left a finding on a PR of markeli-agent
+  When watch-pr wakes the bot with that comment
+  And the bot pushes a fix and replies in the thread
+  Then the reviewer confirms the fix, resolves its thread and approves the new head
+
+Scenario: The owner's PR is reviewed only on request
+  Given the owner opens a PR on GitHub
+  Then the reviewer doesn't review it
+  When the owner adds the label "agent-review"
+  Then the reviewer reviews it
+
+Scenario: A label set by someone else is ignored
+  Given markeli-agent adds the label "agent-review" to the owner's PR
+  Then the reviewer doesn't review it
+
+Scenario: GitLab needs an explicit reviewer
+  Given an MR on GitLab.com whose reviewers don't include markeli-reviewer
+  Then the reviewer doesn't review it
+  When the owner adds markeli-reviewer as a reviewer
+  Then the reviewer reviews it and approves it when it agrees
+
+Scenario: An approval stops holding
+  Given markeli-reviewer approved head A of an MR
+  When head B gets a finding
+  Then the reviewer unapproves the MR and posts the finding
+```
+
+## Contracts
+
+Command line:
+
+```text
+agent-sandbox --reviewer [--no-attach] [--recreate] [--yes] [--force-pull] [--name NAME] [REPO_PATH] [-- AGENT_ARGS]
+agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM
+```
+
+Host configuration:
+
+| Name                                    | Where       | Value                                        |
+|-----------------------------------------|-------------|----------------------------------------------|
+| `AGENT_REVIEWER_GITHUB_APP_ID`          | environment | the App ID from the App's settings page      |
+| `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` | environment | the number at the end of the installation URL |
+| `agent/reviewer-github-app`             | Keychain    | the App's private key, base64-encoded PEM    |
+| `agent/reviewer-gitlab`                 | Keychain    | the service account's personal access token  |
+
+## Edge cases and failure modes
+
+- The installation doesn't include the repository → GitHub answers 404 to the reviewer; the skill reports the
+  repository as not installed and stops, instead of retrying every poll.
+- Minting fails (clock skew, revoked key, GitHub down) → sbx keeps the last token until it expires; then requests fail
+  with 401 and the skill logs it; `agent-sandbox github-app-token` run by hand shows GitHub's message.
+- The head moves between the review and the approval → the skill compares the head right before approving and
+  reviews the new head instead of approving the old one.
+- The App can't resolve a review thread with these permissions (GraphQL `resolveReviewThread`) → the reviewer replies
+  that the fix is confirmed and leaves resolving to the owner; the implementation PR says which one happened.
+- GitHub refuses the dismissal of the reviewer's own approval (on a protected branch only admins and the listed
+  people may dismiss) → the `COMMENT` review still says the approval no longer holds; the owner can turn on
+  "Dismiss stale pull request approvals".
+- The reviewer and the bot keep disagreeing → the budget stops new reviews; the bot asks the owner (requirement 6).
+
+Same host, first iteration:
+
+- sbx forwards one SSH agent socket (`ssh.agentSocketPath`) to every sandbox, so the reviewer sandbox also holds the
+  bot's SSH key and could push as `markeli-agent` over SSH. Accepted for the first iteration: the reviewer's
+  watcher doesn't push and its model runs read-only (#64), and GitHub/GitLab still show who pushed. A host of its own
+  or a per-sandbox socket, if sbx gets one, removes it.
+- Both sandboxes use the owner's Claude subscription and share its rate limits.
+
+## Test plan
+
+- `agent-sandbox` unit tests with the fake process runner and secret store: the reviewer sandbox name, the two `sbx
+  secret set` calls (command, `--refresh 50m`, `--sandbox`), the bot's secrets not bound, the missing variable and
+  Keychain item errors.
+- `github-app-token`: JWT claims and RS256 signature checked against a test key; the HTTP call against a stub handler
+  (request path, body, `Authorization: Bearer <jwt>`); errors without the key or JWT in the output.
+- The skill: GitHub candidates (author, label by the owner, label by someone else, draft) and approving
+  (agree, head moved, finding after an approval) against a faked API, as #64 does for GitLab.
+- `watch-pr` tests: a reviewer comment without a marker is an event.
+- By hand, before merging the implementation: a token from the real App; the reviewer approving a test PR on GitHub
+  and an MR on GitLab.com; whether the approval counts when the owner turns that on, written into the PR.
+
+## Rollout
+
+1. The owner creates the App and the service account and fills the Keychain (Appendix).
+2. #64 is merged.
+3. Implementation PRs: `agent-sandbox` (minor version, CHANGELOG), the skill's GitHub support and approving, the image
+   (`watch-pr` authors, the bot rule, the skill in the image if the reviewer sandbox needs it there; image CHANGELOG).
+4. The owner updates `agent-sandbox`, starts `agent-sandbox --reviewer` in a repository and decides on branch
+   protection.
+
+## Open questions
+
+None.
+
+## Appendix: owner setup
+
+GitHub App (personal account → Settings → Developer settings → GitHub Apps → New GitHub App):
+
+- GitHub App name: `markeli-reviewer`; Homepage URL: `https://github.com/Markeli/ai-agents-tooling`.
+- Webhook: clear Active.
+- Repository permissions: Pull requests Read and write; Contents Read-only; Issues Read-only (label events);
+  Checks Read-only; Metadata Read-only (set automatically). Nothing else, no account permissions.
+- Where can this GitHub App be installed: Only on this account. Create.
+- Note the App ID. Private keys → Generate a private key; a `.pem` file downloads.
+- Install App → your account → Only select repositories. After saving, the URL ends with the installation id
+  (`https://github.com/settings/installations/<id>`).
+- On the Mac:
+
+  ```bash
+  security add-generic-password -a "$USER" -s agent/reviewer-github-app -w "$(base64 -i ~/Downloads/<file>.pem)"
+  rm ~/Downloads/<file>.pem
+  echo 'export AGENT_REVIEWER_GITHUB_APP_ID=<app id>' >> ~/.zshrc
+  echo 'export AGENT_REVIEWER_GITHUB_INSTALLATION_ID=<installation id>' >> ~/.zshrc
+  ```
+
+- In each repository's settings decide whether the App's approval counts (Rules or branch protection).
+
+GitLab service account `markeli-reviewer`:
+
+- Create it in the group, add it to the projects with the Developer role (it approves MRs), create a personal access
+  token with the `api` scope, and store it:
+
+  ```bash
+  security add-generic-password -a "$USER" -s agent/reviewer-gitlab -w '<token>'
+  ```
