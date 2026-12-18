@@ -327,8 +327,8 @@ doesn't break them.
 
 `--workspace DIR` uses another directory, which must exist and must not be inside a git repository; `start
 --recreate` switches between a workspace and none. It checks the Keychain items first, then unloads the job, replaces
-the sandbox and loads the job again; `stop` fails while the job is still loaded after `launchctl bootout`. The sandbox holds the bot's SSH key for fetching, an accepted risk
-of the first iteration (see the spec).
+the sandbox and loads the job again; `stop` fails while the job is still loaded after `launchctl bootout`. The
+sandbox holds the bot's SSH key for fetching, an accepted risk of the first iteration (see the spec).
 
 ## MCP servers on the host
 
