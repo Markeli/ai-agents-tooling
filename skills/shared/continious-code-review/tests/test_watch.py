@@ -178,13 +178,24 @@ class OnceTests(unittest.TestCase):
 
         self.assertFalse((self.directory / "1" / "7" / "approved.json").exists())
 
-    def test_stops_visiting_a_closed_mr(self):
+    def test_stops_visiting_a_merged_mr(self):
         self.watcher().once()
         self.gitlab.request = dict(mr(HEAD_A), state="merged")
 
         self.watcher().once()
 
         self.assertEqual(self.watcher().tracked(), set())
+
+    def test_withdraws_on_a_new_head_of_a_closed_and_reopened_mr(self):
+        self.watcher().once()
+        self.gitlab.request = dict(mr(HEAD_A, reviewers=()), state="closed")
+        self.watcher().once()
+        self.assertEqual(self.watcher().tracked(), {(1, 7)})
+
+        self.gitlab.request = mr(HEAD_B, reviewers=())
+        self.watcher().once()
+
+        self.assertEqual(self.approvals()[-1], ("POST", f"{ENDPOINT}/unapprove", {}))
 
     def test_exits_0_at_once_while_another_pass_holds_the_lock(self):
         watcher = self.watcher()

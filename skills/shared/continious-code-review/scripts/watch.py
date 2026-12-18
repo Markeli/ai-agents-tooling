@@ -223,8 +223,8 @@ class Watcher:
         return self.projects[project]["ssh_url_to_repo"]
 
     def tracked(self):
-        # Open threads, and approvals: an approved MR is visited until it closes, so that a new head withdraws the
-        # approval even after the bot is no longer assigned
+        # Open threads, and approvals: an approved MR is visited until it is merged, so that a new head withdraws the
+        # approval even after the bot is no longer assigned or the MR was closed and reopened
         depth = "[0-9]*/[0-9]*" if self.repo is None else "[0-9]*"
         result = set()
         for path in [*self.directory.glob(f"{depth}/tracking"), *self.directory.glob(f"{depth}/approved.json")]:
@@ -275,7 +275,9 @@ class Watcher:
         tracked = folder / "tracking"
         if mr["state"] != "opened":
             tracked.unlink(missing_ok=True)
-            (folder / "approved.json").unlink(missing_ok=True)
+            # Only a merge ends it: a closed MR can be reopened with new commits, which must withdraw the approval
+            if mr["state"] == "merged":
+                (folder / "approved.json").unlink(missing_ok=True)
             return
         # An approval covers only the head it names: withdrawn before anything else, even when the new head can't be
         # reviewed in this run (budget spent, model unavailable, request withdrawn)
