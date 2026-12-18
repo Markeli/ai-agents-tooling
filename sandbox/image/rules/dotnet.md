@@ -36,9 +36,11 @@
 - Test projects target every .NET version the code supports. The sandbox has no .NET 8 runtime (`net8.0` targets
   still build with a newer SDK, but their tests can't run): run tests for
   `net9.0`, `net10.0` and `net11.0` locally (`dotnet test --framework net10.0`, or
-  `dotnet cake --target=Test --framework=net10.0` in Curiosus repositories) and leave `net8.0` to CI. Say in the PR description which frameworks you ran.
+  `dotnet cake --target=Test --framework=net10.0` in Curiosus repositories) and leave `net8.0` to CI. Say in the PR
+  description which frameworks you ran.
 - A change is done when tests pass on all frameworks in CI, not only on the one you ran.
-- Never lower a coverage threshold to make a build pass; raise it when coverage grows.
+- Don't lower a coverage threshold to make a build pass, since the threshold is what keeps coverage from eroding;
+  raise it when coverage grows.
 
 ## Build and tooling
 
