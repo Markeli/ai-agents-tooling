@@ -12,7 +12,9 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
   `status` and the hidden `tick`: the reviewer bot's sandbox `markeli-reviewer` and the launchd job that runs one pass
   of its review skill every 30 seconds, with a notification after three failed passes in a row
   (docs/specs/2026-12-18-reviewer-bot.md). The sandbox works on a directory on the Mac or, with `--no-workspace`, on
-  none (`sbx create` without a path; `sbx inspect` shows it with no workspace and no clone mount).
+  none (`sbx create` without a path; `sbx inspect` shows it with no workspace and no clone mount). Each pass first
+  restores the bot's SSH agent; `start --recreate` unloads the job before replacing the sandbox; `stop` fails while
+  the job is still loaded.
 - `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
   GitHub App from its private key in the Keychain, for the reviewer's `github` secret (`sbx secret set --command
   --refresh 50m`).
@@ -33,6 +35,8 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
   of the new version has only the new names.
 - `reviewer` and `github-app-token` are subcommands like `help` and `mcp`: write a directory with one of those names as
   `./reviewer`.
+- `--recreate` checks the kit and the Keychain items before it removes the sandbox, so a missing item no longer
+  leaves no sandbox at all.
 - An existing sandbox is attached to only when `sbx inspect <name> --json` shows it was made the same way (clone or
   direct) from the same path; otherwise the launcher stops and suggests `--recreate` or `--name`. Before, `--name`
   pointing at a sandbox of another repository attached to it silently.

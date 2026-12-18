@@ -319,13 +319,15 @@ key stays in the Keychain item `agent/reviewer-github-app`, base64 of the `.pem`
 token from `agent/reviewer-gitlab`. It then installs the reviewer's managed settings, which deny `git push` and
 `git commit` (the image's `/etc/claude-code/roles/reviewer.json`, copied to `/etc/claude-code/managed-settings.d/`),
 and loads the launchd job `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.reviewer.plist`. Every 30 seconds
-the job runs `agent-sandbox reviewer tick`: one pass of the review skill in the sandbox through `sbx exec`, logged to
+the job runs `agent-sandbox reviewer tick`: it restores the bot's SSH agent (gone after a restart until something
+starts it) and runs one pass of the review skill in the sandbox through `sbx exec`, logged to
 `~/Library/Logs/agent-sandbox/reviewer.log`. Three failed passes in a row raise one macOS notification. sbx and the job
 run the tool by the dotnet tool shim `~/.dotnet/tools/agent-sandbox` (or `AGENT_SANDBOX_TOOL`), so updating the tool
 doesn't break them.
 
 `--workspace DIR` uses another directory, which must exist and must not be inside a git repository; `start
---recreate` switches between a workspace and none. The sandbox holds the bot's SSH key for fetching, an accepted risk
+--recreate` switches between a workspace and none. It checks the Keychain items first, then unloads the job, replaces
+the sandbox and loads the job again; `stop` fails while the job is still loaded after `launchctl bootout`. The sandbox holds the bot's SSH key for fetching, an accepted risk
 of the first iteration (see the spec).
 
 ## MCP servers on the host
