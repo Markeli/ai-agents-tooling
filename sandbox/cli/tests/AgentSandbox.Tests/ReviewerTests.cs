@@ -210,6 +210,17 @@ public sealed class ReviewerTests : IDisposable
 			.And.Contain("  line 3\n").And.Contain("  line 12\n").And.NotContain("  line 2\n");
 	}
 
+	[Fact]
+	public async Task Status_shows_the_logs_control_characters_as_question_marks()
+	{
+		Directory.CreateDirectory(Path.GetDirectoryName(Settings.LogFile)!);
+		await File.WriteAllTextAsync(Settings.LogFile, "a\u001b]0;title\u0007b\u009bc\td\n", TestContext.Current.CancellationToken);
+
+		await StatusAsync();
+
+		_host.Output.ToString().Should().Contain("  a?]0;title?b?c\td\n").And.NotContain("\u001b");
+	}
+
 	public void Dispose() => Directory.Delete(_root, recursive: true);
 
 	private static string Create(string? workspace) =>

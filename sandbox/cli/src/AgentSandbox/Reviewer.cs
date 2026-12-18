@@ -152,9 +152,10 @@ internal sealed class Reviewer(
 		if (File.Exists(settings.LogFile))
 		{
 			await output.WriteLineAsync($"log ({settings.LogFile}), last lines:");
+			// The sandbox writes the log: its escape sequences must not reach the owner's terminal
 			foreach (var line in File.ReadLines(settings.LogFile).TakeLast(10))
 			{
-				await output.WriteLineAsync($"  {line}");
+				await output.WriteLineAsync($"  {string.Concat(line.Select(c => char.IsControl(c) && c != '\t' ? '?' : c))}");
 			}
 		}
 
