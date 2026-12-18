@@ -8,6 +8,7 @@ public sealed class LauncherCommandTests
 	private readonly StringWriter _error = new();
 	private LauncherOptions? _options;
 	private GrafanaSetupOptions? _setup;
+	private object? _reviewer;
 
 	[Fact]
 	public async Task Defaults_to_the_current_directory_and_no_flags()
@@ -231,6 +232,62 @@ public sealed class LauncherCommandTests
 	private static Task<int> NoSetup(GrafanaSetupOptions options, CancellationToken cancellationToken) =>
 		throw new InvalidOperationException("mcp setup must not run");
 
+	[Fact]
+	public async Task Reviewer_start_parses_its_options()
+	{
+		(await InvokeAsync("reviewer", "start", "--no-workspace", "--recreate", "--yes", "--force-pull")).Should().Be(0);
+
+		_reviewer.Should().BeEquivalentTo(new ReviewerStartOptions { NoWorkspace = true, Recreate = true, Yes = true, ForcePull = true });
+		_options.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Reviewer_start_takes_a_workspace()
+	{
+		(await InvokeAsync("reviewer", "start", "--workspace", "/r")).Should().Be(0);
+
+		_reviewer.Should().BeEquivalentTo(new ReviewerStartOptions { Workspace = "/r" });
+	}
+
+	[Fact]
+	public async Task Reviewer_start_refuses_both_workspace_options()
+	{
+		(await InvokeAsync("reviewer", "start", "--workspace", "/r", "--no-workspace")).Should().Be(1);
+
+		_error.ToString().Should().Be("agent-sandbox: --workspace and --no-workspace exclude each other\n");
+		_reviewer.Should().BeNull();
+	}
+
+	[Theory]
+	[InlineData("stop")]
+	[InlineData("status")]
+	public async Task Reviewer_stop_and_status_run(string command)
+	{
+		(await InvokeAsync("reviewer", command)).Should().Be(0);
+
+		_reviewer.Should().Be(command);
+	}
+
+	[Fact]
+	public async Task Reviewer_tick_needs_the_directory()
+	{
+		(await InvokeAsync("reviewer", "tick", "--directory", "/home/agent/reviewer")).Should().Be(0);
+		_reviewer.Should().Be("tick /home/agent/reviewer");
+
+		_reviewer = null;
+		(await InvokeAsync("reviewer", "tick")).Should().NotBe(0);
+		_reviewer.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Github_app_token_parses_its_options_and_refuses_agent_arguments()
+	{
+		(await InvokeAsync("github-app-token", "--app-id", "1", "--installation-id", "2", "--key-item", "agent/k")).Should().Be(0);
+		_reviewer.Should().Be(new GitHubAppTokenOptions("1", "2", "agent/k"));
+
+		(await InvokeAsync("github-app-token", "--app-id", "1", "--installation-id", "2", "--key-item", "k", "--", "-c")).Should().Be(1);
+	}
+
 	private Task<int> InvokeAsync(params string[] args) =>
 		LauncherCommand.InvokeAsync(
 			args,
@@ -246,5 +303,17 @@ public sealed class LauncherCommandTests
 			},
 			_output,
 			_error,
-			CancellationToken.None);
+			CancellationToken.None,
+			new ReviewerHandlers(
+				(options, _) => Record(options),
+				_ => Record("stop"),
+				_ => Record("status"),
+				(directory, _) => Record($"tick {directory}"),
+				(options, _) => Record(options)));
+
+	private Task<int> Record(object call)
+	{
+		_reviewer = call;
+		return Task.FromResult(0);
+	}
 }

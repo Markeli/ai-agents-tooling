@@ -11,7 +11,7 @@ internal sealed class LauncherFixture
 {
 	public const string Repo = "/work/app";
 	public const string Socket = "/home/owner/.ssh/markeli-agent.sock";
-	public const string Kit = "/kits/markeli-claude";
+	public const string Kit = "/kits/markeli-agent-claude";
 	public const string Image = "ghcr.io/markeli/claude-sandbox:latest";
 
 	public LauncherFixture(string name = "app")
@@ -92,6 +92,11 @@ internal sealed class FakeSecretStore(params string[] items) : ISecretStore
 	public Task<bool> ContainsAsync(string item, CancellationToken cancellationToken) => Task.FromResult(Items.Contains(item));
 
 	public string LookupCommand(string item) => $"lookup {item}";
+
+	public Dictionary<string, string> Values { get; } = [];
+
+	public Task<string?> ReadAsync(string item, CancellationToken cancellationToken) =>
+		Task.FromResult(Values.TryGetValue(item, out var value) ? value : Items.Contains(item) ? string.Empty : null);
 }
 
 internal sealed class FakeBotSshAgent : IBotSshAgent

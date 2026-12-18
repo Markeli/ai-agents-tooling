@@ -1,7 +1,7 @@
 IMAGE ?= ghcr.io/markeli/claude-sandbox
 TAG ?= latest
 PLATFORM ?= linux/arm64
-KIT := sandbox/kits/markeli-claude
+KITS := sandbox/kits/markeli-agent-claude sandbox/kits/markeli-reviewer-claude
 
 .PHONY: image load validate
 
@@ -17,6 +17,6 @@ load: image
 		&& docker image save $(IMAGE):$(TAG) -o "$$tmp/image.tar" \
 		&& sbx template load "$$tmp/image.tar"
 
-## validate: check the kit descriptor
+## validate: check the kit descriptors
 validate:
-	sbx kit validate $(KIT)
+	for kit in $(KITS); do sbx kit validate $$kit || exit 1; done

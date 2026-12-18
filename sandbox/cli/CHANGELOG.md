@@ -8,6 +8,16 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Added
 
+- `agent-sandbox reviewer start [--workspace DIR | --no-workspace] [--recreate] [--yes] [--force-pull]`, `stop`,
+  `status` and the hidden `tick`: the reviewer bot's sandbox `markeli-reviewer` and the launchd job that runs one pass
+  of its review skill every 30 seconds, with a notification after three failed passes in a row
+  (docs/specs/2026-12-18-reviewer-bot.md). The sandbox works on a directory on the Mac or, with `--no-workspace`, on
+  none (`sbx create` without a path; `sbx inspect` shows it with no workspace and no clone mount).
+- `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
+  GitHub App from its private key in the Keychain, for the reviewer's `github` secret (`sbx secret set --command
+  --refresh 50m`).
+- The kit `markeli-reviewer-claude`.
+
 - `--direct` mounts the path itself (`sbx create` without `--clone`) instead of cloning its repository, so a sandbox
   can work on a directory that isn't a repository, such as a parent directory of several (#10,
   docs/specs/2026-10-16-sandbox-direct-mode.md). A path that isn't inside a git repository is mounted directly without
@@ -19,6 +29,10 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Changed
 
+- The bot's kit `markeli-claude` is now `markeli-agent-claude`. Existing sandboxes keep running; the kits directory
+  of the new version has only the new names.
+- `reviewer` and `github-app-token` are subcommands like `help` and `mcp`: write a directory with one of those names as
+  `./reviewer`.
 - An existing sandbox is attached to only when `sbx inspect <name> --json` shows it was made the same way (clone or
   direct) from the same path; otherwise the launcher stops and suggests `--recreate` or `--name`. Before, `--name`
   pointing at a sandbox of another repository attached to it silently.

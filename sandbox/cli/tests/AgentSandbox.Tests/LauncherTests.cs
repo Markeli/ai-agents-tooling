@@ -23,11 +23,11 @@ public sealed class LauncherTests
 			"sbx ls",
 			"sbx secret set github --sandbox app --command lookup agent/personal-github",
 			"sbx secret set gitlab --sandbox app --command lookup agent/personal-gitlab",
-			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app",
+			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app",
 			"sbx exec app sh -c cat /etc/claude-code/image-release 2>/dev/null || echo VERSION=unversioned",
 			"sbx run --name app");
 		fixture.Runner.Calls.Where(c => c.Interactive).Select(c => c.Spec.CommandLine).Should().Equal(
-			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app",
+			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app",
 			"sbx run --name app");
 		fixture.Output.ToString().Should().Be(
 			"agent-sandbox: app runs image version 1.0.1, revision 0123456\n");
@@ -100,7 +100,7 @@ public sealed class LauncherTests
 
 		(await fixture.RunAsync(Defaults with { Name = "blog-2" })).Should().Be(0);
 
-		fixture.Runner.CommandLines.Should().Contain("sbx create --clone --pull missing --name blog-2 --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app");
+		fixture.Runner.CommandLines.Should().Contain("sbx create --clone --pull missing --name blog-2 --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app");
 		fixture.Runner.CommandLines.Last().Should().Be("sbx run --name blog-2");
 	}
 
@@ -147,7 +147,7 @@ public sealed class LauncherTests
 	{
 		var fixture = new LauncherFixture();
 		fixture.Runner.On($"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C {path} rev-parse --show-toplevel", 0, $"{top}\n");
-		fixture.Runner.On($"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude {top}", _ =>
+		fixture.Runner.On($"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude {top}", _ =>
 		{
 			fixture.Exists = true;
 			return new ProcessResult(0);
@@ -206,7 +206,7 @@ public sealed class LauncherTests
 			.On(
 				"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work rev-parse --show-toplevel",
 				new ProcessResult(128, StdErr: "fatal: not a git repository (or any of the parent directories): .git\n"))
-			.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work", _ =>
+			.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work", _ =>
 			{
 				fixture.Exists = true;
 				return new ProcessResult(0);
@@ -216,7 +216,7 @@ public sealed class LauncherTests
 
 		fixture.Error.ToString().Should().Be("agent-sandbox: /work is not in a git repository, mounting it directly (--direct)\n");
 		fixture.Runner.CommandLines.Should().Contain(
-			"sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work");
+			"sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work");
 		fixture.Runner.CommandLines.Last().Should().Be("sbx run --name work");
 	}
 
@@ -224,7 +224,7 @@ public sealed class LauncherTests
 	public async Task Direct_repo_mounts_a_repository_without_asking_git_or_cloning()
 	{
 		var fixture = new LauncherFixture();
-		fixture.Runner.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app", _ =>
+		fixture.Runner.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app", _ =>
 		{
 			fixture.Exists = true;
 			return new ProcessResult(0);
@@ -254,7 +254,7 @@ public sealed class LauncherTests
 	public async Task Direct_mounts_a_directory_outside_any_repository_without_a_notice()
 	{
 		var fixture = new LauncherFixture("work");
-		fixture.Runner.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work", _ =>
+		fixture.Runner.On("sbx create --pull missing --name work --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work", _ =>
 		{
 			fixture.Exists = true;
 			return new ProcessResult(0);
@@ -421,7 +421,7 @@ public sealed class LauncherTests
 	public async Task Exits_with_the_exit_code_of_a_failed_create()
 	{
 		var fixture = new LauncherFixture();
-		fixture.Runner.On("sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app", 2);
+		fixture.Runner.On("sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app", 2);
 
 		var act = () => fixture.RunAsync(Defaults);
 
@@ -455,7 +455,7 @@ public sealed class LauncherTests
 			"git -C /work/app rev-list --max-count=1 --remotes=sandbox-app --not --remotes=origin",
 			"sbx rm app",
 			"sbx ls",
-			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app");
+			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app");
 		fixture.Runner.Calls.Should().Contain(c => c.Spec.CommandLine == "sbx rm app" && c.Interactive);
 	}
 
@@ -548,7 +548,7 @@ public sealed class LauncherTests
 			"sbx exec app true",
 			"git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C /work/app remote get-url sandbox-app",
 			"sbx rm app",
-			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app");
+			"sbx create --clone --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.Contains("fetch"));
 	}
 
@@ -556,7 +556,7 @@ public sealed class LauncherTests
 	public async Task Recreate_switches_a_clone_to_a_direct_sandbox()
 	{
 		var fixture = new LauncherFixture { Exists = true };
-		fixture.Runner.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app", _ =>
+		fixture.Runner.On("sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app", _ =>
 		{
 			fixture.Exists = true;
 			return new ProcessResult(0);
@@ -567,7 +567,7 @@ public sealed class LauncherTests
 		fixture.Runner.CommandLines.Should().ContainInOrder(
 			"git -C /work/app fetch sandbox-app --quiet",
 			"sbx rm app",
-			"sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-claude /work/app");
+			"sbx create --pull missing --name app --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude /work/app");
 	}
 
 	[Fact]
@@ -594,6 +594,52 @@ public sealed class LauncherTests
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
 			"sbx inspect says app mounts /work/app directly, but /work/app has the clone remote sandbox-app; nothing was removed");
 		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm"));
+	}
+
+	[Fact]
+	public async Task Creates_a_sandbox_without_a_workspace_with_the_given_secrets()
+	{
+		var fixture = new LauncherFixture("rev");
+		fixture.Secrets.Items.Add("agent/key");
+		fixture.Runner
+			.On("sbx secret set github --sandbox rev --command '/t/agent-sandbox' github-app-token --refresh 50m", 0)
+			.On("sbx secret set gitlab --sandbox rev --command lookup agent/personal-gitlab", 0)
+			.On("sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude", _ =>
+			{
+				fixture.Exists = true;
+				return new ProcessResult(0);
+			});
+		fixture.Settings = fixture.Settings with
+		{
+			Secrets = [new("github", "agent/key", "'/t/agent-sandbox' github-app-token", "50m"), new("gitlab", "agent/personal-gitlab")],
+		};
+
+		(await fixture.RunAsync(new LauncherOptions { NoWorkspace = true, Name = "rev", NoAttach = true })).Should().Be(0);
+
+		fixture.Runner.CommandLines.Should().ContainInOrder(
+			"sbx secret set github --sandbox rev --command '/t/agent-sandbox' github-app-token --refresh 50m",
+			"sbx secret set gitlab --sandbox rev --command lookup agent/personal-gitlab",
+			"sbx create --pull missing --name rev --template ghcr.io/markeli/claude-sandbox:latest claude --kit /kits/markeli-agent-claude");
+		fixture.Runner.CommandLines.Should().NotContain(c => c.StartsWith("git") || c.StartsWith("sh ") || c.Contains("personal-github"));
+	}
+
+	[Fact]
+	public async Task A_sandbox_without_a_workspace_needs_a_name()
+	{
+		var act = () => new LauncherFixture().RunAsync(new LauncherOptions { NoWorkspace = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("a sandbox without a workspace needs a --name");
+	}
+
+	[Fact]
+	public async Task Refuses_to_attach_a_workspace_to_a_sandbox_without_one()
+	{
+		var fixture = new LauncherFixture { Exists = true, Inspect = """{"workspace": "", "host_mounts": []}""" };
+
+		var act = () => fixture.RunAsync(Defaults with { DirectRepo = true });
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith(
+			"sandbox app has no workspace, not as asked (app mounts /work/app directly)");
 	}
 
 	[Fact]

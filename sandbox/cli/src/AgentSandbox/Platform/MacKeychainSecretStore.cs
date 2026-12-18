@@ -14,4 +14,11 @@ internal sealed class MacKeychainSecretStore(IProcessRunner runner) : ISecretSto
 	}
 
 	public string LookupCommand(string item) => $"{Security} find-generic-password -s {item} -w";
+
+	public async Task<string?> ReadAsync(string item, CancellationToken cancellationToken)
+	{
+		var result = await runner.RunAsync(
+			new ProcessSpec(Security, ["find-generic-password", "-s", item, "-w"]), cancellationToken);
+		return result.Succeeded ? result.StdOut.TrimEnd('\r', '\n') : null;
+	}
 }

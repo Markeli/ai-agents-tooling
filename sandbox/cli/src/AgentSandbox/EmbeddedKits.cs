@@ -6,7 +6,10 @@ namespace AgentSandbox;
 internal static class EmbeddedKits
 {
 	/// <summary>The kit the launcher uses until kits become configurable (#31).</summary>
-	public const string Default = "markeli-claude";
+	public const string Default = "markeli-agent-claude";
+
+	/// <summary>The reviewer bot's kit (docs/specs/2026-12-18-reviewer-bot.md).</summary>
+	public const string Reviewer = "markeli-reviewer-claude";
 
 	private const string ResourcePrefix = "kits/";
 

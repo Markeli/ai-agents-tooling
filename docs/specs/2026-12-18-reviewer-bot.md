@@ -47,9 +47,9 @@ Functional:
 1. `agent-sandbox reviewer start` creates (once) the reviewer sandbox `markeli-reviewer` and installs and loads the
    `launchd` job of requirement 8. The sandbox is created like the bot's (same image), but:
    - with a workspace on the Mac (the default): in direct mode (#10) over a directory of its own, by default
-     `~/.local/share/agent-sandbox/reviewer/` (`--workspace DIR` for another one, which must not be inside a git
-     repository); the skill keeps its clones of the reviewed repositories, its state and its reports there, so they
-     survive a recreate and can be read on the Mac; never over the owner's working trees;
+     `~/.local/share/agent-sandbox/reviewer/` (`--workspace DIR` for another one, which must exist and must not be
+     inside a git repository); the skill keeps its clones of the reviewed repositories, its state and its reports there,
+     so they survive a recreate and can be read on the Mac; never over the owner's working trees;
    - or without one (`--no-workspace`): `sbx create` with no path, and the skill keeps the same files in the
      sandbox's own file system, under `/home/agent/reviewer/`; nothing on the Mac is writable from the sandbox, and
      a recreate loses the clones (fetched again), the state (PRs/MRs may be reviewed again) and the reports;
@@ -83,13 +83,14 @@ Functional:
 
    The reviewer gets managed settings of its own on top of the image's: the image ships
    `/etc/claude-code/roles/reviewer.json` (`sandbox/image/roles/reviewer.json`) with `permissions.deny` for
-   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and the kit's
-   `com.docker.sandbox/lifecycle@1` install hook copies it with `sudo` to
-   `/etc/claude-code/managed-settings.d/50-reviewer.json`. Claude Code merges that drop-in directory after
-   `managed-settings.json` (checked with 2.1.306: a deny rule in a drop-in blocked its command under
-   `--dangerously-skip-permissions`), so the rules apply to every `claude` process in the reviewer sandbox, the
-   watcher's `claude -p` runs included, and can't be overridden by user, project or command-line settings. The bot's
-   sandbox has no drop-in and keeps pushing and committing.
+   `Bash(git push*)`, `Bash(git * push*)`, `Bash(git commit*)` and `Bash(git * commit*)`, and `agent-sandbox reviewer start`
+   copies it with `sbx exec markeli-reviewer sudo install …` to `/etc/claude-code/managed-settings.d/50-reviewer.json`
+   before loading the job (a kit install hook was the first idea, but sbx doesn't document the hook's user or the
+   `files` schema; `sbx exec` is known to work). Claude Code merges that drop-in directory after `managed-settings.json`
+   (checked with 2.1.306: a deny rule in a drop-in blocked its command under `--dangerously-skip-permissions`), so the
+   rules apply to every `claude` process in the reviewer sandbox, the watcher's `claude -p` runs included, and can't be
+   overridden by user, project or command-line settings. The bot's sandbox has no drop-in and keeps pushing and
+   committing.
 4. The review skill reviews every repository the reviewer can reach: on GitHub the repositories of the App's
    installation (`GET /installation/repositories`), on GitLab the MRs that name it as a reviewer in any project
    (`GET /merge_requests?scope=all&state=opened&reviewer_username=markeli-reviewer`). It clones a repository into its
@@ -223,9 +224,8 @@ Host configuration:
 
 ## Edge cases and failure modes
 
-- The kit's install hook can't write under `/etc` (sbx doesn't document the hook's user) → `agent-sandbox reviewer
-  start` copies the file itself with `sbx exec markeli-reviewer sudo cp …` after `sbx create` and before loading the
-  job; the implementation PR says which one is used.
+- The image has no `/etc/claude-code/roles/reviewer.json` (an image older than the reviewer's) → `agent-sandbox
+  reviewer start` stops before loading the job and says the image needs it.
 - A repository leaves the App's installation, or the service account loses its project → the repository's PRs/MRs
   are no longer listed; the skill logs that it can't reach the ones it tracked and stops replying in them.
 - Every tick fails (no network, sbx not running, a broken token) → one notification after three failed runs,

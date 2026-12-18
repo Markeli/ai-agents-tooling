@@ -18,16 +18,18 @@ internal sealed partial class Launcher(
 	// fsmonitor command it may have set there
 	private static readonly string[] GitInSandboxDirectory = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
-	private static readonly (string Service, string KeychainItem)[] Secrets =
+	/// <summary>The bot's API tokens, read from the Keychain by sbx.</summary>
+	public static readonly IReadOnlyList<SecretBinding> BotSecrets =
 	[
-		("github", "agent/personal-github"),
-		("gitlab", "agent/personal-gitlab"),
+		new("github", "agent/personal-github"),
+		new("gitlab", "agent/personal-gitlab"),
 	];
 
 	public async Task<int> RunAsync(LauncherOptions options, LauncherSettings settings, CancellationToken cancellationToken)
 	{
 		var source = await ResolveSourceAsync(options, cancellationToken);
-		var name = options.Name ?? DeriveName(source.Path);
+		var name = options.Name
+			?? (source.IsNone ? throw new LauncherException("a sandbox without a workspace needs a --name") : DeriveName(source.Path));
 		if (!ValidName().IsMatch(name))
 		{
 			throw new LauncherException(
@@ -59,14 +61,14 @@ internal sealed partial class Launcher(
 			var kit = await settings.ResolveKit(cancellationToken);
 
 			// Sandbox-scoped secrets can exist before the sandbox; the kit's first-run approval then finds them
-			foreach (var (service, item) in Secrets)
+			foreach (var secret in settings.Secrets ?? BotSecrets)
 			{
-				await BindSecretAsync(name, service, item, cancellationToken);
+				await BindSecretAsync(name, secret, cancellationToken);
 			}
 
 			string[] create = ["create", .. source.IsClone ? ["--clone"] : Array.Empty<string>(), "--pull",
 				options.ForcePull ? "always" : "missing", "--name", name, "--template", settings.Image, Agent, "--kit", kit,
-				source.Path];
+				.. source.IsNone ? Array.Empty<string>() : [source.Path]];
 			await RunInteractiveOrExitAsync(Sbx(create), cancellationToken);
 		}
 
@@ -92,6 +94,11 @@ internal sealed partial class Launcher(
 	// (docs/specs/2026-10-16-sandbox-direct-mode.md)
 	private async Task<SandboxSource> ResolveSourceAsync(LauncherOptions options, CancellationToken cancellationToken)
 	{
+		if (options.NoWorkspace)
+		{
+			return SandboxSource.None;
+		}
+
 		if (options.DirectRepo)
 		{
 			return SandboxSource.Direct(await ResolveDirectoryAsync(options.Path, cancellationToken));
@@ -191,20 +198,23 @@ internal sealed partial class Launcher(
 		}
 	}
 
-	private async Task BindSecretAsync(string name, string service, string item, CancellationToken cancellationToken)
+	private async Task BindSecretAsync(string name, SecretBinding secret, CancellationToken cancellationToken)
 	{
-		if (!await secrets.ContainsAsync(item, cancellationToken))
+		if (!await secrets.ContainsAsync(secret.KeychainItem, cancellationToken))
 		{
-			throw new LauncherException($"keychain item {item} not found");
+			throw new LauncherException($"keychain item {secret.KeychainItem} not found");
 		}
 
+		string[] arguments = ["secret", "set", secret.Service, "--sandbox", name, "--command",
+			secret.Command ?? secrets.LookupCommand(secret.KeychainItem),
+			.. secret.Refresh is { } refresh ? ["--refresh", refresh] : Array.Empty<string>()];
+
 		// sbx reports success on stderr with colour codes that come out garbled when stdout isn't a terminal: show it only on failure
-		var result = await runner.RunAsync(
-			Sbx("secret", "set", service, "--sandbox", name, "--command", secrets.LookupCommand(item)),
-			cancellationToken);
+		var result = await runner.RunAsync(Sbx(arguments), cancellationToken);
 		if (!result.Succeeded)
 		{
-			throw new LauncherException($"cannot set secret {service} for {name}: {result.StdOut}{result.StdErr}".TrimEnd());
+			throw new LauncherException(
+				$"cannot set secret {secret.Service} for {name}: {result.StdOut}{result.StdErr}".TrimEnd());
 		}
 	}
 

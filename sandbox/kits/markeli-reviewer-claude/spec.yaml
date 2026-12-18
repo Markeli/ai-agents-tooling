@@ -1,0 +1,47 @@
+# syntax=docker/sandbox-kit:3
+# The reviewer's v3 mixin for the published claude kit (docs/specs/2026-12-18-reviewer-bot.md): markeli-agent-claude
+# without the Plannotator port. Its own kit, so that the reviewer can lose the bot's SSH agent without touching the
+# bot's kit. Its git push and commit are denied by managed settings that agent-sandbox installs in the sandbox.
+schemaVersion: "3"
+kind: mixin
+displayName: Claude Code as markeli-reviewer
+description: Git fetches over the bot's SSH agent, toolchain registries and GitLab API credentials for the reviewer
+sourceUrl: https://github.com/Markeli/ai-agents-tooling
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - github.com:22
+          - gitlab.com:22
+          # The gitlab credential below injects on gitlab.com, which must be among the allowed hosts
+          - gitlab.com:443
+          - api.nuget.org
+          - ci.dot.net
+          - builds.dotnet.microsoft.com
+          - registry.terraform.io
+          - galaxy.ansible.com
+          - learn.microsoft.com
+
+  # The bot's ssh-agent (sbx setting ssh.agentSocketPath), which sbx forwards to every sandbox whose kit asks for it.
+  # The reviewer only fetches; the key could push as markeli-agent, an accepted risk of the first iteration.
+  - type: com.docker.sandbox/ssh-agent@1
+    description: Fetch from GitHub and GitLab.com with markeli-agent's key
+    config:
+      phase: runtime
+      unrestricted: false
+      authenticate: [git@github.com, git@gitlab.com]
+
+  # The sandbox-scoped gitlab secret that agent-sandbox reviewer start binds is the reviewer's service account token
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: GitLab.com API token of markeli-reviewer for glab
+    config:
+      service: gitlab
+      phase: runtime
+      apiKey:
+        name: GITLAB_TOKEN
+        proxyManaged: true
+        inject:
+          - {domain: gitlab.com, header: PRIVATE-TOKEN, format: "%s"}
