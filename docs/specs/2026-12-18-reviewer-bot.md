@@ -22,7 +22,7 @@ it agrees with the change; whether that approval counts for merging is set by th
 
 In scope:
 
-- `agent-sandbox reviewer`: one reviewer sandbox with the reviewer's secrets and kit, run every minute by a
+- `agent-sandbox reviewer`: one reviewer sandbox with the reviewer's secrets and kit, run every 30 seconds by a
   `launchd` job; a command that mints a GitHub App installation token for `sbx secret set --command`.
 - `sandbox/kits/markeli-reviewer-claude/`: an sbx kit for the reviewer; the bot's kit
   `markeli-claude` is renamed `markeli-agent-claude` to match (Makefile, README, `agent-sandbox` and its tests).
@@ -109,7 +109,7 @@ Functional:
    answer every reviewer thread in place: fix it, or say why not. The reviewer is a reviewer, not the owner: it can't
    widen the task, and when the two disagree the bot asks the owner instead of following either side.
 8. A `launchd` user agent, `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.reviewer.plist`, runs
-   `<agent-sandbox> reviewer tick` every 60 seconds (`StartInterval`), logging to
+   `<agent-sandbox> reviewer tick` every 30 seconds (`StartInterval`), logging to
    `~/Library/Logs/agent-sandbox/reviewer.log`. `tick`:
    - runs `sbx exec markeli-reviewer python3 <skill>/scripts/watch.py run --once --publish` in the reviewer's
      directory; `sbx exec` starts a stopped sandbox first;
@@ -194,7 +194,7 @@ Host configuration:
   job; the implementation PR says which one is used.
 - A repository leaves the App's installation, or the service account loses its project → the repository's PRs/MRs
   are no longer listed; the skill logs that it can't reach the ones it tracked and stops replying in them.
-- A tick fails every minute (no network, sbx not running, a broken token) → one notification after three failed runs,
+- Every tick fails (no network, sbx not running, a broken token) → one notification after three failed runs,
   none for the rest of the streak; `agent-sandbox reviewer status` and the log say why.
 - The Mac sleeps or the owner is logged out → `launchd` runs no ticks; the next tick after waking catches up, since
   the skill works from the current state of each PR/MR, not from missed events.
