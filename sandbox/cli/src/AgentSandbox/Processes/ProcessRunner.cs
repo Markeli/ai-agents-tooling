@@ -27,6 +27,12 @@ internal sealed class ProcessRunner(string? searchPath = null) : IProcessRunner
 			return failure;
 		}
 
+		if (spec.StdIn is not null)
+		{
+			await process.StandardInput.WriteAsync(spec.StdIn.AsMemory(), cancellationToken);
+			process.StandardInput.Close();
+		}
+
 		var stdOut = process.StartInfo.RedirectStandardOutput
 			? process.StandardOutput.ReadToEndAsync(cancellationToken)
 			: Task.FromResult(string.Empty);
@@ -101,6 +107,7 @@ internal sealed class ProcessRunner(string? searchPath = null) : IProcessRunner
 			UseShellExecute = false,
 			RedirectStandardOutput = captureStdOut,
 			RedirectStandardError = captureStdErr,
+			RedirectStandardInput = spec.StdIn is not null,
 		};
 		foreach (var argument in spec.Arguments)
 		{

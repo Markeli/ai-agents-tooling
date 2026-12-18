@@ -15,6 +15,10 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
   none (`sbx create` without a path; `sbx inspect` shows it with no workspace and no clone mount). Each pass first
   restores the bot's SSH agent; `start --recreate` unloads the job before replacing the sandbox; `stop` fails while
   the job is still loaded.
+- The first `reviewer start` in a terminal asks for what the reviewer lacks: a link that creates the GitHub App with
+  its permissions, the App ID, the `.pem` (stored in the Keychain through `security -i`, never in arguments), the
+  installation (found through the App's API) and the GitLab service account token (not echoed). The ids are saved in
+  `~/.config/agent-sandbox/reviewer.json`; the environment variables still override them.
 - `agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM` prints an installation token of a
   GitHub App from its private key in the Keychain, for the reviewer's `github` secret (`sbx secret set --command
   --refresh 50m`).

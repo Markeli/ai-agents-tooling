@@ -97,6 +97,13 @@ internal sealed class FakeSecretStore(params string[] items) : ISecretStore
 
 	public Dictionary<string, string> Values { get; } = [];
 
+	public Task StoreAsync(string item, string value, CancellationToken cancellationToken)
+	{
+		Items.Add(item);
+		Values[item] = value;
+		return Task.CompletedTask;
+	}
+
 	public Task<string?> ReadAsync(string item, CancellationToken cancellationToken) =>
 		Task.FromResult(Values.TryGetValue(item, out var value) ? value : Items.Contains(item) ? string.Empty : null);
 }

@@ -11,7 +11,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 
 	private readonly RSA _key = RSA.Create(2048);
 	private readonly FakeSecretStore _secrets = new();
-	private readonly StubHandler _handler = new();
+	private readonly StubHttpHandler _handler = new();
 	private readonly StringWriter _output = new();
 
 	public GitHubAppTokenTests() =>
@@ -20,7 +20,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 	[Fact]
 	public async Task Prints_the_installation_token_and_nothing_else()
 	{
-		_handler.Respond(HttpStatusCode.Created, """{"token": "ghs_abc", "expires_at": "2026-12-18T13:00:00Z"}""");
+		_handler.Respond("POST /app/installations/456/access_tokens", HttpStatusCode.Created, """{"token": "ghs_abc", "expires_at": "2026-12-18T13:00:00Z"}""");
 
 		(await RunAsync()).Should().Be(0);
 
@@ -30,7 +30,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 	[Fact]
 	public async Task Asks_for_the_installation_token_with_only_the_reviewers_permissions()
 	{
-		_handler.Respond(HttpStatusCode.Created, """{"token": "ghs_abc"}""");
+		_handler.Respond("POST /app/installations/456/access_tokens", HttpStatusCode.Created, """{"token": "ghs_abc"}""");
 
 		await RunAsync();
 
@@ -48,7 +48,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 	[Fact]
 	public async Task Signs_a_jwt_for_the_app_that_github_accepts()
 	{
-		_handler.Respond(HttpStatusCode.Created, """{"token": "ghs_abc"}""");
+		_handler.Respond("POST /app/installations/456/access_tokens", HttpStatusCode.Created, """{"token": "ghs_abc"}""");
 
 		await RunAsync();
 
@@ -69,7 +69,7 @@ public sealed class GitHubAppTokenTests : IDisposable
 	[Fact]
 	public async Task Reports_githubs_message_without_the_jwt()
 	{
-		_handler.Respond(HttpStatusCode.NotFound, """{"message": "Not Found", "documentation_url": "https://docs.github.com"}""");
+		_handler.Respond("POST /app/installations/456/access_tokens", HttpStatusCode.NotFound, """{"message": "Not Found", "documentation_url": "https://docs.github.com"}""");
 
 		var act = () => RunAsync();
 
@@ -81,12 +81,12 @@ public sealed class GitHubAppTokenTests : IDisposable
 	[Fact]
 	public async Task Reports_an_unreachable_github_as_a_message()
 	{
-		_handler.Throw(new HttpRequestException("Name or service not known (api.github.com:443)"));
+		_handler.Failure = new HttpRequestException("Name or service not known (api.github.com:443)");
 
 		var act = () => RunAsync();
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
-			"cannot reach GitHub for an installation token: Name or service not known (api.github.com:443)");
+			"cannot reach GitHub: Name or service not known (api.github.com:443)");
 	}
 
 	[Fact]
@@ -144,34 +144,5 @@ public sealed class GitHubAppTokenTests : IDisposable
 	private sealed class FixedTime(DateTimeOffset now) : TimeProvider
 	{
 		public override DateTimeOffset GetUtcNow() => now;
-	}
-
-	private sealed class StubHandler : HttpMessageHandler
-	{
-		private (HttpStatusCode Status, string Body) _response = (HttpStatusCode.InternalServerError, "{}");
-
-		public List<(HttpMethod Method, string Uri, Dictionary<string, string> Headers, string Body)> Requests { get; } = [];
-
-		private Exception? _failure;
-
-		public void Respond(HttpStatusCode status, string body) => _response = (status, body);
-
-		public void Throw(Exception failure) => _failure = failure;
-
-		protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-		{
-			if (_failure is not null)
-			{
-				throw _failure;
-			}
-
-			var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(' ', h.Value));
-			Requests.Add((
-				request.Method,
-				request.RequestUri!.ToString(),
-				headers,
-				request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken)));
-			return new HttpResponseMessage(_response.Status) { Content = new StringContent(_response.Body) };
-		}
 	}
 }

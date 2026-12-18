@@ -46,16 +46,23 @@ static Reviewer Reviewer(out ReviewerSettings settings)
 	settings = new ReviewerSettings(
 		Home: home,
 		DataDirectory: data,
+		ConfigDirectory: GetEnvironmentVariable("XDG_CONFIG_HOME") ?? Path.Combine(home, ".config"),
 		ToolPath: ToolPath(home),
 		Launcher: LauncherSettings(home),
 		ResolveKit: ct => EmbeddedKits.ExtractAsync(EmbeddedKits.Reviewer, data, EmbeddedKits.ToolVersion, ct),
 		GetEnvironmentVariable: GetEnvironmentVariable);
 
 	var runner = new ProcessRunner();
+	var secrets = new MacKeychainSecretStore(runner);
 	return new Reviewer(
 		runner,
-		new MacKeychainSecretStore(runner),
+		secrets,
 		new MacBotSshAgent(runner),
+		new ReviewerSetup(
+			secrets,
+			new ConsolePrompt(),
+			new GitHubAppToken(secrets, new HttpClientHandler(), TimeProvider.System, Console.Out),
+			Console.Out),
 		NewLauncher(runner),
 		TimeProvider.System,
 		Console.Out,

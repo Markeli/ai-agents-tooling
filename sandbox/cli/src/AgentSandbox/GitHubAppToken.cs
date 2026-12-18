@@ -35,43 +35,69 @@ internal sealed class GitHubAppToken(ISecretStore secrets, HttpMessageHandler ha
 			throw new LauncherException("--app-id and --installation-id must be numbers");
 		}
 
-		var jwt = CreateJwt(options.AppId, await ReadKeyAsync(options.KeyItem, cancellationToken), time.GetUtcNow());
-
-		using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = Api };
-		using var request = new HttpRequestMessage(HttpMethod.Post, $"app/installations/{options.InstallationId}/access_tokens")
-		{
-			Content = new StringContent(
-				new JsonObject { ["permissions"] = Permissions.DeepClone() }.ToJsonString(), Encoding.UTF8, "application/json"),
-		};
-		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
-		request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-		request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
-		request.Headers.UserAgent.Add(new ProductInfoHeaderValue("agent-sandbox", EmbeddedKits.ToolVersion));
-
-		HttpResponseMessage response;
-		try
-		{
-			response = await client.SendAsync(request, cancellationToken);
-		}
-		catch (Exception e) when (e is HttpRequestException || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
-		{
-			throw new LauncherException($"cannot reach GitHub for an installation token: {e.Message}");
-		}
-
-		using var _ = response;
-		var body = await response.Content.ReadAsStringAsync(cancellationToken);
-		if (!response.IsSuccessStatusCode)
+		using var key = await ReadKeyAsync(options.KeyItem, cancellationToken);
+		var (status, body) = await SendAsync(
+			HttpMethod.Post,
+			$"app/installations/{options.InstallationId}/access_tokens",
+			CreateJwt(options.AppId, key, time.GetUtcNow()),
+			new JsonObject { ["permissions"] = Permissions.DeepClone() },
+			cancellationToken);
+		if (status is < 200 or > 299)
 		{
 			// GitHub's message only: never the key or the JWT
 			throw new LauncherException(
 				$"GitHub refused an installation token for app {options.AppId}, installation {options.InstallationId} "
-				+ $"({(int)response.StatusCode}): {Message(body)}");
+				+ $"({status}): {Message(body)}");
 		}
 
 		var token = Field(body, "token")
 			?? throw new LauncherException("GitHub's answer has no installation token");
 		await output.WriteLineAsync(token);
 		return 0;
+	}
+
+	/// <summary>The App's installations as (id, account login), for the reviewer's setup.</summary>
+	public async Task<IReadOnlyList<(string Id, string Account)>> InstallationsAsync(
+		string appId, RSA key, CancellationToken cancellationToken)
+	{
+		var (status, body) = await SendAsync(
+			HttpMethod.Get, "app/installations", CreateJwt(appId, key, time.GetUtcNow()), null, cancellationToken);
+		if (status != 200 || JsonNode.Parse(body) is not JsonArray installations)
+		{
+			throw new LauncherException($"GitHub refused the installations of app {appId} ({status}): {Message(body)}");
+		}
+
+		return installations
+			.Select(i => (Id: i?["id"]?.ToString() ?? string.Empty, Account: i?["account"]?["login"]?.ToString() ?? "?"))
+			.Where(i => IsNumber(i.Id))
+			.ToArray();
+	}
+
+	/// <summary>The App's slug, which names its pages on github.com.</summary>
+	public async Task<string> SlugAsync(string appId, RSA key, CancellationToken cancellationToken)
+	{
+		var (status, body) = await SendAsync(
+			HttpMethod.Get, "app", CreateJwt(appId, key, time.GetUtcNow()), null, cancellationToken);
+		return status == 200 && Field(body, "slug") is { } slug
+			? slug
+			: throw new LauncherException($"GitHub refused app {appId} ({status}): {Message(body)}");
+	}
+
+	/// <summary>Reads a private key from the text of a .pem file.</summary>
+	/// <exception cref="LauncherException">The text isn't an RSA private key.</exception>
+	public static RSA ParseKey(string pem, string source)
+	{
+		var key = RSA.Create();
+		try
+		{
+			key.ImportFromPem(pem);
+			return key;
+		}
+		catch (Exception e) when (e is ArgumentException or CryptographicException)
+		{
+			key.Dispose();
+			throw new LauncherException($"{source} isn't the App's private key (an RSA .pem file)");
+		}
 	}
 
 	/// <summary>An RS256 JWT for the app: issued a minute ago against clock skew, valid for nine minutes from now.</summary>
@@ -105,6 +131,32 @@ internal sealed class GitHubAppToken(ISecretStore secrets, HttpMessageHandler ha
 			key.Dispose();
 			throw new LauncherException(
 				$"keychain item {item} must hold the app's private key as base64 of the .pem file (base64 -i <file>.pem)");
+		}
+	}
+
+	private async Task<(int Status, string Body)> SendAsync(
+		HttpMethod method, string path, string jwt, JsonObject? content, CancellationToken cancellationToken)
+	{
+		using var client = new HttpClient(handler, disposeHandler: false) { BaseAddress = Api };
+		using var request = new HttpRequestMessage(method, path);
+		if (content is not null)
+		{
+			request.Content = new StringContent(content.ToJsonString(), Encoding.UTF8, "application/json");
+		}
+
+		request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+		request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+		request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+		request.Headers.UserAgent.Add(new ProductInfoHeaderValue("agent-sandbox", EmbeddedKits.ToolVersion));
+
+		try
+		{
+			using var response = await client.SendAsync(request, cancellationToken);
+			return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken));
+		}
+		catch (Exception e) when (e is HttpRequestException || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+		{
+			throw new LauncherException($"cannot reach GitHub: {e.Message}");
 		}
 	}
 

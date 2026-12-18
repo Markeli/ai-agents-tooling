@@ -60,9 +60,19 @@ Functional:
        (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
      - `gitlab`: `--command` with the Keychain lookup of `agent/reviewer-gitlab`, like the bot's secrets.
 
-   The ids come from `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` of the shell that runs
-   `start`, and are written into the secret's command, so the `launchd` job doesn't need them. A missing variable or
-   Keychain item stops the command before `sbx create` with what is missing and the Appendix step that sets it up.
+   Before anything else `start` makes sure the App and the service account are set up, and asks in the terminal for
+   what is missing (changed during implementation, at the owner's request: a setup wizard instead of steps by hand):
+   - the App ID, after printing a link that creates the App with its permissions filled in (GitHub's URL parameters
+     for registering an App); it is saved in `~/.config/agent-sandbox/reviewer.json`;
+   - the path to the App's `.pem`, stored base64-encoded in the Keychain through `security -i` (the value never
+     appears in a process's arguments), and the file deleted if the owner agrees;
+   - the installation ID, found with the App's JWT (`GET /app/installations`): one is taken, several are offered, none
+     waits for the owner to install the App; saved with the App ID;
+   - the service account's token, read without echo and stored in the Keychain.
+
+   `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` still override the saved ids. The ids
+   are written into the secret's command, so the `launchd` job doesn't need them. Without a terminal, a missing piece
+   stops `start` before `sbx create` with what is missing.
    `start --recreate [--yes] [--force-pull]` replaces the sandbox as `--recreate` does for the bot's, and is how the
    reviewer moves between the two modes; `start` on an existing sandbox made the other way stops and says so.
    `agent-sandbox reviewer stop` unloads the job and leaves the sandbox; `agent-sandbox reviewer status` shows whether
@@ -215,12 +225,15 @@ agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM
 
 Host configuration:
 
-| Name                                    | Where       | Value                                        |
-|-----------------------------------------|-------------|----------------------------------------------|
-| `AGENT_REVIEWER_GITHUB_APP_ID`          | environment | the App ID from the App's settings page      |
-| `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` | environment | the number at the end of the installation URL |
-| `agent/reviewer-github-app`             | Keychain    | the App's private key, base64-encoded PEM    |
-| `agent/reviewer-gitlab`                 | Keychain    | the service account's personal access token  |
+| Name                                    | Where       | Value                                       |
+|-----------------------------------------|-------------|---------------------------------------------|
+| `AppId`, `InstallationId`               | config file | the App's ids, written by `reviewer start`  |
+| `AGENT_REVIEWER_GITHUB_APP_ID`          | environment | optional, overrides `AppId`                 |
+| `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` | environment | optional, overrides `InstallationId`        |
+| `agent/reviewer-github-app`             | Keychain    | the App's private key, base64-encoded PEM   |
+| `agent/reviewer-gitlab`                 | Keychain    | the service account's personal access token |
+
+The config file is `~/.config/agent-sandbox/reviewer.json` (`$XDG_CONFIG_HOME/agent-sandbox/reviewer.json`).
 
 ## Edge cases and failure modes
 
@@ -289,7 +302,11 @@ None.
 
 ## Appendix: owner setup
 
-GitHub App (personal account → Settings → Developer settings → GitHub Apps → New GitHub App):
+`agent-sandbox reviewer start` in a terminal walks through these steps and stores what they produce; below is what
+it asks for, and how to do it by hand.
+
+GitHub App (personal account → Settings → Developer settings → GitHub Apps → New GitHub App; `reviewer start`
+prints a link with all of this filled in):
 
 - GitHub App name: `markeli-reviewer`; Homepage URL: `https://github.com/Markeli/ai-agents-tooling`.
 - Webhook: clear Active.
@@ -299,13 +316,13 @@ GitHub App (personal account → Settings → Developer settings → GitHub Apps
 - Note the App ID. Private keys → Generate a private key; a `.pem` file downloads.
 - Install App → your account → Only select repositories. After saving, the URL ends with the installation id
   (`https://github.com/settings/installations/<id>`).
-- On the Mac:
+- `reviewer start` then asks for the App ID and the `.pem` path and finds the installation. By hand instead:
 
   ```bash
   security add-generic-password -a "$USER" -s agent/reviewer-github-app -w "$(base64 -i ~/Downloads/<file>.pem)"
   rm ~/Downloads/<file>.pem
-  echo 'export AGENT_REVIEWER_GITHUB_APP_ID=<app id>' >> ~/.zshrc
-  echo 'export AGENT_REVIEWER_GITHUB_INSTALLATION_ID=<installation id>' >> ~/.zshrc
+  mkdir -p ~/.config/agent-sandbox
+  echo '{"AppId":"<app id>","InstallationId":"<installation id>"}' > ~/.config/agent-sandbox/reviewer.json
   ```
 
 - In each repository's settings decide whether the App's approval counts (Rules or branch protection). If it does,
@@ -313,8 +330,8 @@ GitHub App (personal account → Settings → Developer settings → GitHub Apps
 
 GitLab service account `markeli-reviewer`:
 
-- Create it in the group, add it to the projects with the Developer role (it approves MRs), create a personal access
-  token with the `api` scope, and store it:
+- Create it in the group, add it to the projects with the Developer role (it approves MRs) and create a personal
+  access token with the `api` scope; `reviewer start` asks for the token. By hand instead:
 
   ```bash
   security add-generic-password -a "$USER" -s agent/reviewer-gitlab -w '<token>'

@@ -52,6 +52,7 @@ public sealed class ReviewerTests : IDisposable
 	private ReviewerSettings Settings => new(
 		Path.Combine(_root, "home"),
 		Path.Combine(_root, "data"),
+		Path.Combine(_root, "config"),
 		Tool,
 		_host.Settings,
 		_ => Task.FromResult(ReviewerKit),
@@ -113,7 +114,7 @@ public sealed class ReviewerTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData(Reviewer.AppIdVariable, null, "AGENT_REVIEWER_GITHUB_APP_ID is not set: see the Appendix of docs/specs/2026-12-18-reviewer-bot.md for the GitHub App")]
+	[InlineData(Reviewer.AppIdVariable, null, "the reviewer's GitHub App ID is missing: run agent-sandbox reviewer start in a terminal, which asks for it (docs/specs/2026-12-18-reviewer-bot.md, Appendix)")]
 	[InlineData(Reviewer.InstallationIdVariable, "x1", "AGENT_REVIEWER_GITHUB_INSTALLATION_ID must be a number, got 'x1'")]
 	public async Task Start_stops_before_sbx_without_the_apps_ids(string variable, string? value, string message)
 	{
@@ -261,7 +262,7 @@ public sealed class ReviewerTests : IDisposable
 		var act = () => StartAsync(new ReviewerStartOptions());
 
 		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
-			$"keychain item {item} not found: see the Appendix of docs/specs/2026-12-18-reviewer-bot.md");
+			$"keychain item {item} is missing: run agent-sandbox reviewer start in a terminal, which asks for it (docs/specs/2026-12-18-reviewer-bot.md, Appendix)");
 		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx secret") || c.StartsWith("sbx create"));
 	}
 
@@ -356,7 +357,7 @@ public sealed class ReviewerTests : IDisposable
 
 		var act = () => StartAsync(new ReviewerStartOptions { Recreate = true });
 
-		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("keychain item agent/reviewer-gitlab not found");
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().StartWith("keychain item agent/reviewer-gitlab is missing");
 		_host.Runner.CommandLines.Should().NotContain(c => c.StartsWith("sbx rm") || c.StartsWith("launchctl"));
 	}
 
@@ -418,6 +419,8 @@ public sealed class ReviewerTests : IDisposable
 			_host.Runner,
 			_host.Secrets,
 			_host.SshAgent,
+			new ReviewerSetup(
+				_host.Secrets, new FakePrompt(interactive: false), new GitHubAppToken(_host.Secrets, new StubHttpHandler(), TimeProvider.System, _host.Output), _host.Output),
 			new Launcher(_host.Runner, _host.Secrets, _host.SshAgent, _host.Output, _host.Error),
 			TimeProvider.System,
 			_host.Output,

@@ -19,6 +19,10 @@ internal sealed record ProcessSpec(string FileName, IReadOnlyList<string> Argume
 
 	public OutputMode StdErr { get; init; } = OutputMode.Capture;
 
+	/// <summary>Written to the program's stdin, which is then closed; <see langword="null"/> inherits the launcher's stdin.</summary>
+	/// <remarks>Never part of <see cref="CommandLine"/>: this is how secrets reach a program without its arguments.</remarks>
+	public string? StdIn { get; init; }
+
 	/// <summary>The program and its arguments separated by spaces, for messages and tests; not shell-quoted.</summary>
 	public string CommandLine => Arguments.Count == 0 ? FileName : $"{FileName} {string.Join(' ', Arguments)}";
 

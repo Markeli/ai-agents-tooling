@@ -23,6 +23,7 @@ internal sealed record ReviewerStartOptions
 /// <summary>Where the reviewer lives on the Mac.</summary>
 /// <param name="Home">The owner's home directory.</param>
 /// <param name="DataDirectory">The per-user data directory (<c>~/.local/share</c>).</param>
+/// <param name="ConfigDirectory">The per-user config directory (<c>~/.config</c>).</param>
 /// <param name="ToolPath">The absolute path of agent-sandbox, run by sbx for the GitHub token and by launchd for ticks.</param>
 /// <param name="Launcher">The bot's launcher settings; the reviewer replaces the kit and the secrets.</param>
 /// <param name="ResolveKit">Returns the reviewer's kit directory.</param>
@@ -30,12 +31,15 @@ internal sealed record ReviewerStartOptions
 internal sealed record ReviewerSettings(
 	string Home,
 	string DataDirectory,
+	string ConfigDirectory,
 	string ToolPath,
 	LauncherSettings Launcher,
 	Func<CancellationToken, Task<string>> ResolveKit,
 	Func<string, string?> GetEnvironmentVariable)
 {
 	public string DefaultWorkspace => Path.Combine(DataDirectory, "agent-sandbox", "reviewer");
+
+	public string ConfigFile => Path.Combine(ConfigDirectory, "agent-sandbox", "reviewer.json");
 
 	// Outside the workspace, which the sandbox can write
 	public string StateFile => Path.Combine(DataDirectory, "agent-sandbox", "reviewer-tick.json");
@@ -53,6 +57,7 @@ internal sealed class Reviewer(
 	IProcessRunner runner,
 	ISecretStore secrets,
 	IBotSshAgent sshAgent,
+	ReviewerSetup setup,
 	Launcher launcher,
 	TimeProvider time,
 	TextWriter output,
@@ -81,8 +86,7 @@ internal sealed class Reviewer(
 
 	public async Task<int> StartAsync(ReviewerStartOptions options, ReviewerSettings settings, CancellationToken cancellationToken)
 	{
-		var appId = RequireNumber(settings, AppIdVariable);
-		var installationId = RequireNumber(settings, InstallationIdVariable);
+		var (appId, installationId) = await setup.EnsureAsync(settings, cancellationToken);
 
 		string? workspace = null;
 		if (!options.NoWorkspace)
@@ -225,16 +229,6 @@ internal sealed class Reviewer(
 			new TickState(time.GetUtcNow(), exitCode, failures, failures >= FailuresBeforeNotice && (notify || state.Notified)),
 			cancellationToken);
 		return exitCode;
-	}
-
-	private static string RequireNumber(ReviewerSettings settings, string variable)
-	{
-		var value = settings.GetEnvironmentVariable(variable)
-			?? throw new LauncherException(
-				$"{variable} is not set: {Appendix} for the GitHub App");
-		return value.All(char.IsAsciiDigit)
-			? value
-			: throw new LauncherException($"{variable} must be a number, got '{value}'");
 	}
 
 	private async Task PrepareSandboxAsync(string directory, CancellationToken cancellationToken)
