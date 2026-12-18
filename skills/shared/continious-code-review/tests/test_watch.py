@@ -37,6 +37,8 @@ class FakeGitLab:
         self.request = request
         self.threads = []
         self.writes = []
+        self.approved_by = []
+        self.fail_unapprove = False
 
     def run(self, *args, cwd=None, input_text=None, timeout=90, output=None):
         if args[0] != "glab":
@@ -44,7 +46,11 @@ class FakeGitLab:
         method, path = args[args.index("--method") + 1], args[args.index("--method") + 2]
         if method != "GET":
             self.writes.append((method, path, json.loads(input_text) if input_text else None))
+            if path.endswith("/unapprove") and self.fail_unapprove:
+                raise RuntimeError("glab завершился с кодом 1")
             return "{}"
+        if path == f"{ENDPOINT}/approvals":
+            return json.dumps({"approved_by": [{"user": {"username": u}} for u in self.approved_by]})
         if path == "user":
             return json.dumps({"username": ME})
         if path.startswith("merge_requests?"):
@@ -143,6 +149,42 @@ class OnceTests(unittest.TestCase):
         self.assertEqual(self.reviews, [HEAD_A])
         self.assertIn(("PUT", f"{ENDPOINT}/discussions/t1", {"resolved": True}), self.gitlab.writes)
         self.assertEqual(self.approvals(), [])
+
+    def test_keeps_visiting_an_approved_mr_after_the_request_is_withdrawn_and_withdraws_on_a_new_head(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B, reviewers=())
+
+        self.watcher().once()
+
+        self.assertEqual(self.approvals()[-1], ("POST", f"{ENDPOINT}/unapprove", {}))
+        self.assertEqual(self.reviews, [HEAD_A])
+
+    def test_keeps_the_record_and_fails_the_pass_when_the_approval_cannot_be_withdrawn(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B)
+        self.gitlab.fail_unapprove = True
+        self.gitlab.approved_by = [ME]
+
+        self.assertEqual(self.watcher().once(), 1)
+
+        self.assertTrue((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_forgets_an_approval_that_is_already_gone(self):
+        self.watcher().once()
+        self.gitlab.request = mr(HEAD_B, reviewers=())
+        self.gitlab.fail_unapprove = True
+
+        self.assertEqual(self.watcher().once(), 0)
+
+        self.assertFalse((self.directory / "1" / "7" / "approved.json").exists())
+
+    def test_stops_visiting_a_closed_mr(self):
+        self.watcher().once()
+        self.gitlab.request = dict(mr(HEAD_A), state="merged")
+
+        self.watcher().once()
+
+        self.assertEqual(self.watcher().tracked(), set())
 
     def test_exits_0_at_once_while_another_pass_holds_the_lock(self):
         watcher = self.watcher()

@@ -223,9 +223,11 @@ class Watcher:
         return self.projects[project]["ssh_url_to_repo"]
 
     def tracked(self):
-        pattern = "[0-9]*/[0-9]*/tracking" if self.repo is None else "[0-9]*/tracking"
+        # Open threads, and approvals: an approved MR is visited until it closes, so that a new head withdraws the
+        # approval even after the bot is no longer assigned
+        depth = "[0-9]*/[0-9]*" if self.repo is None else "[0-9]*"
         result = set()
-        for path in self.directory.glob(pattern):
+        for path in [*self.directory.glob(f"{depth}/tracking"), *self.directory.glob(f"{depth}/approved.json")]:
             iid = int(path.parent.name)
             project = int(path.parent.parent.name) if self.repo is None else int(self.project["id"])
             result.add((project, iid))
@@ -273,6 +275,7 @@ class Watcher:
         tracked = folder / "tracking"
         if mr["state"] != "opened":
             tracked.unlink(missing_ok=True)
+            (folder / "approved.json").unlink(missing_ok=True)
             return
         # An approval covers only the head it names: withdrawn before anything else, even when the new head can't be
         # reviewed in this run (budget spent, model unavailable, request withdrawn)
@@ -359,9 +362,12 @@ class Watcher:
             return
         try:
             self.api(f"{endpoint}/unapprove", method="POST", data={})
-        except RuntimeError as error:
-            # Not approved any more: the project drops stale approvals itself, or someone removed it
-            print(f"!{mr['iid']}: отзыв одобрения: {error}", flush=True)
+        except RuntimeError:
+            # Fine only when the approval is already gone (the project drops stale approvals itself, or someone removed
+            # it); otherwise the pass fails and the next one tries again
+            approvals = self.api(f"{endpoint}/approvals")
+            if any(a.get("user", {}).get("username") == self.owner for a in approvals.get("approved_by", [])):
+                raise RuntimeError("не удалось отозвать одобрение прежнего коммита") from None
         approved.unlink()
         print(f"!{mr['iid']} {mr['sha'][:12]}: одобрение прежнего коммита отозвано.", flush=True)
 
