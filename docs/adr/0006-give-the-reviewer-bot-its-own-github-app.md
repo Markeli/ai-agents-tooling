@@ -56,8 +56,9 @@ sandbox with the repository's skill, and keeps the key out of the VM.
 
 ## Consequences
 
-- Positive: three identities in a thread (owner, `markeli-agent`, the reviewer); the reviewer can't push or merge on
-  GitHub whatever its session does; the owner decides in the repository settings whether its approval counts.
-- Negative: `agent-sandbox` mints tokens and depends on GitHub's App API; the reviewer sandbox is a second identity
-  per repository on the host; whether its approval counts has to be tried on a repository.
+- Positive: three identities in a thread (owner, `markeli-agent`, the reviewer); the App can't push or merge, whatever
+  the session does (in the first iteration the sandbox still holds the bot's SSH key, see the spec); the owner decides
+  in the repository settings whether its approval counts.
+- Negative: `agent-sandbox` mints tokens and depends on GitHub's App API; the reviewer is a second identity on the
+  host, in a sandbox of its own; whether its approval counts has to be tried on a repository.
 - Follow-ups: the spec's `agent-sandbox` changes, the skill's GitHub support, the authors of `watch-pr`.

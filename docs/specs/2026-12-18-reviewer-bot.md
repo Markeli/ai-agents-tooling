@@ -3,7 +3,8 @@
 - Status: Approved
 - Date: 2026-12-18
 - ADRs: [0006](../adr/0006-give-the-reviewer-bot-its-own-github-app.md) (introduced)
-- Depends on: [#64](https://github.com/Markeli/ai-agents-tooling/pull/64), the `continious-code-review` skill
+- Depends on: [#64](https://github.com/Markeli/ai-agents-tooling/pull/64), the `continious-code-review` skill;
+  [#10](https://github.com/Markeli/ai-agents-tooling/issues/10), direct-mode sandboxes
 
 ## Problem and goal
 
@@ -13,25 +14,28 @@ the author, the bot that wrote the code isn't woken by the review, and an approv
 owner's.
 
 Goal: the reviewer posts and approves as an identity of its own (`markeli-reviewer[bot]` on GitHub, the
-`markeli-reviewer` service account on GitLab), started with one `agent-sandbox` command on the same Mac as the other
-sandboxes. It approves when it agrees with the change; whether that approval counts for merging is set by the owner in
-each repository.
+`markeli-reviewer` service account on GitLab), in one sandbox for all repositories on the same Mac as the other
+sandboxes, started with one `agent-sandbox` command and kept going by `launchd` even when a run fails. It approves when
+it agrees with the change; whether that approval counts for merging is set by the owner in each repository.
 
 ## Scope
 
 In scope:
 
-- `agent-sandbox`: a reviewer sandbox per repository with the reviewer's secrets and kit, and a command that mints a
-  GitHub App installation token for `sbx secret set --command`.
+- `agent-sandbox reviewer`: one reviewer sandbox with the reviewer's secrets and kit, run every minute by a
+  `launchd` job; a command that mints a GitHub App installation token for `sbx secret set --command`.
 - `sandbox/kits/markeli-reviewer-claude/`: an sbx kit for the reviewer; the bot's kit
   `markeli-claude` is renamed `markeli-agent-claude` to match (Makefile, README, `agent-sandbox` and its tests).
-- The review skill from #64: GitHub support, which PRs/MRs it takes, approving.
+- The review skill from #64: GitHub support, all repositories the reviewer can see, a single pass per run
+  (`run --once`), which PRs/MRs it takes, approving.
 - The bot's side: the reviewer in the `watch-pr` authors, and a rule on how `markeli-agent` handles its comments.
 - Owner setup: the GitHub App, the GitLab service account, the Keychain items (Appendix).
 
 Out of scope (non-goals):
 
 - Running the reviewer on another host or in CI; the first iteration shares the Mac with the other sandboxes.
+- A host daemon that polls GitHub/GitLab itself and lets the sandbox sleep between events: a later spec, if the VM's
+  memory matters.
 - Branch protection settings: the owner decides per repository whether the reviewer's approval counts.
 - Merging, pushing, labelling or changing reviewers from the reviewer; reviewing repositories of other owners.
 - Linux and Windows hosts (`agent-sandbox` is macOS-only, issue #28).
@@ -40,17 +44,23 @@ Out of scope (non-goals):
 
 Functional:
 
-1. `agent-sandbox --reviewer [other options] [REPO_PATH]` creates (once) and attaches to the reviewer sandbox of the
-   repository, named `<name>-reviewer` (with `--name`, `<NAME>-reviewer`). It is created like the bot's sandbox (clone
-   mode, same image), but with the kit `markeli-reviewer-claude` (requirement 3) instead of `markeli-agent-claude`,
-   and with two sandbox-scoped secrets instead of the bot's:
-   - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
-     agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
-     (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
-   - `gitlab`: `--command` with the Keychain lookup of `agent/reviewer-gitlab`, like the bot's secrets.
-   The ids come from `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID`. A missing variable or
+1. `agent-sandbox reviewer start` creates (once) the reviewer sandbox `markeli-reviewer` and installs and loads the
+   `launchd` job of requirement 8. The sandbox is created like the bot's (same image), but:
+   - in direct mode (#10) over a directory of its own, `~/.local/share/agent-sandbox/reviewer/`, where the skill keeps
+     its clones of the reviewed repositories and its state; never over the owner's working trees;
+   - with the kit `markeli-reviewer-claude` (requirement 3) instead of `markeli-agent-claude`;
+   - with two sandbox-scoped secrets instead of the bot's:
+     - `github`: `--command '<agent-sandbox> github-app-token --app-id <id> --installation-id <id> --key-item
+       agent/reviewer-github-app' --refresh 50m`, where `<agent-sandbox>` is the absolute path of the running tool
+       (sbx runs command secrets from a temporary directory and wants an absolute helper path outside shared mounts);
+     - `gitlab`: `--command` with the Keychain lookup of `agent/reviewer-gitlab`, like the bot's secrets.
+
+   The ids come from `AGENT_REVIEWER_GITHUB_APP_ID` and `AGENT_REVIEWER_GITHUB_INSTALLATION_ID` of the shell that runs
+   `start`, and are written into the secret's command, so the `launchd` job doesn't need them. A missing variable or
    Keychain item stops the command before `sbx create` with what is missing and the Appendix step that sets it up.
-   `--recreate`, `--no-attach`, `--yes`, `--force-pull` and `-- AGENT_ARGS` work as for the bot's sandbox.
+   `start --recreate [--yes] [--force-pull]` replaces the sandbox as `--recreate` does for the bot's. `agent-sandbox
+   reviewer stop` unloads the job and leaves the sandbox; `agent-sandbox reviewer status` shows whether the job is
+   loaded, the last run's time and exit code, the count of failed runs in a row and the log's last lines.
 2. `agent-sandbox github-app-token --app-id <id> --installation-id <id> --key-item <item>` prints a GitHub App
    installation token and nothing else on stdout:
    - reads the private key from the Keychain item, which holds the PEM file base64-encoded so that the value is one
@@ -74,7 +84,11 @@ Functional:
    `--dangerously-skip-permissions`), so the rules apply to every `claude` process in the reviewer sandbox, the
    watcher's `claude -p` runs included, and can't be overridden by user, project or command-line settings. The bot's
    sandbox has no drop-in and keeps pushing and committing.
-4. The review skill on GitHub takes an open, non-draft PR of the repository when:
+4. The review skill reviews every repository the reviewer can reach: on GitHub the repositories of the App's
+   installation (`GET /installation/repositories`), on GitLab the MRs that name it as a reviewer in any project
+   (`GET /merge_requests?scope=all&state=opened&reviewer_username=markeli-reviewer`). It clones a repository into its
+   directory over SSH the first time it needs it and fetches only the heads it reviews after that. On GitHub it takes
+   an open, non-draft PR when:
    - its author is `markeli-agent`, or
    - it has the label `agent-review` and the last `labeled` event for that label is by the owner (`Markeli`); a label
      set by anyone else is ignored.
@@ -94,6 +108,17 @@ Functional:
    reviewer's comments, replies and reviews wake the bot's `watch-pr`. `rules/source-control.md` tells the bot to
    answer every reviewer thread in place: fix it, or say why not. The reviewer is a reviewer, not the owner: it can't
    widen the task, and when the two disagree the bot asks the owner instead of following either side.
+8. A `launchd` user agent, `~/Library/LaunchAgents/com.github.markeli.agent-sandbox.reviewer.plist`, runs
+   `<agent-sandbox> reviewer tick` every 60 seconds (`StartInterval`), logging to
+   `~/Library/Logs/agent-sandbox/reviewer.log`. `tick`:
+   - runs `sbx exec markeli-reviewer python3 <skill>/scripts/watch.py run --once --publish` in the reviewer's
+     directory; `sbx exec` starts a stopped sandbox first;
+   - `run --once` polls once, works through what is ready and exits; when another run still holds the skill's lock
+     (a review takes minutes), it exits 0 at once, so ticks never pile up;
+   - records the exit code; after three failed runs in a row it shows a macOS notification (`osascript -e 'display
+     notification …'`) with the log's path, once until a run succeeds again.
+   A crash of the skill, a stopped sandbox or a restarted Mac costs at most one tick: there is no long-running process
+   inside the sandbox to lose. The skill's state stays in the reviewer's directory between runs.
 
 Non-functional:
 
@@ -107,7 +132,7 @@ Non-functional:
 
 ```gherkin
 Scenario: The bot's PR is reviewed and approved
-  Given the reviewer sandbox of the repository is watching
+  Given the reviewer is started and the App is installed on the repository
   And markeli-agent opens a PR
   When the reviewer finds nothing
   Then markeli-reviewer[bot] approves the PR at its head commit
@@ -146,7 +171,10 @@ Scenario: An approval stops holding
 Command line:
 
 ```text
-agent-sandbox --reviewer [--no-attach] [--recreate] [--yes] [--force-pull] [--name NAME] [REPO_PATH] [-- AGENT_ARGS]
+agent-sandbox reviewer start [--recreate] [--yes] [--force-pull]
+agent-sandbox reviewer stop
+agent-sandbox reviewer status
+agent-sandbox reviewer tick                    # run by launchd
 agent-sandbox github-app-token --app-id ID --installation-id ID --key-item ITEM
 ```
 
@@ -161,11 +189,15 @@ Host configuration:
 
 ## Edge cases and failure modes
 
-- The kit's install hook can't write under `/etc` (sbx doesn't document the hook's user) → `agent-sandbox --reviewer`
-  copies the file itself with `sbx exec <name> sudo cp …` after `sbx create` and before attaching; the implementation
-  PR says which one is used.
-- The installation doesn't include the repository → GitHub answers 404 to the reviewer; the skill reports the
-  repository as not installed and stops, instead of retrying every poll.
+- The kit's install hook can't write under `/etc` (sbx doesn't document the hook's user) → `agent-sandbox reviewer
+  start` copies the file itself with `sbx exec markeli-reviewer sudo cp …` after `sbx create` and before loading the
+  job; the implementation PR says which one is used.
+- A repository leaves the App's installation, or the service account loses its project → the repository's PRs/MRs
+  are no longer listed; the skill logs that it can't reach the ones it tracked and stops replying in them.
+- A tick fails every minute (no network, sbx not running, a broken token) → one notification after three failed runs,
+  none for the rest of the streak; `agent-sandbox reviewer status` and the log say why.
+- The Mac sleeps or the owner is logged out → `launchd` runs no ticks; the next tick after waking catches up, since
+  the skill works from the current state of each PR/MR, not from missed events.
 - Minting fails (clock skew, revoked key, GitHub down) → sbx keeps the last token until it expires; then requests fail
   with 401 and the skill logs it; `agent-sandbox github-app-token` run by hand shows GitHub's message.
 - The head moves between the review and the approval → the skill compares the head right before approving and
@@ -190,14 +222,17 @@ Same host, first iteration:
 
 ## Test plan
 
-- `agent-sandbox` unit tests with the fake process runner and secret store: the reviewer sandbox name, the reviewer
-  kit passed to `sbx create`, the two `sbx secret set` calls (command, `--refresh 50m`, `--sandbox`), the bot's secrets
-  not bound, the missing variable and Keychain item errors.
+- `agent-sandbox` unit tests with the fake process runner and secret store: `reviewer start` creates
+  `markeli-reviewer` in direct mode over the reviewer's directory with the reviewer kit, the two `sbx secret set`
+  calls (command, `--refresh 50m`, `--sandbox`), the bot's secrets not bound, the missing variable and Keychain item
+  errors, the plist written and `launchctl bootstrap`/`bootout` called; `tick` with the skill succeeding, busy and
+  failing, and the notification after the third failure only.
 - The kit: `make validate` on the owner's host (no `sbx` in the agent sandbox).
 - `github-app-token`: JWT claims and RS256 signature checked against a test key; the HTTP call against a stub handler
   (request path, body, `Authorization: Bearer <jwt>`); errors without the key or JWT in the output.
-- The skill: GitHub candidates (author, label by the owner, label by someone else, draft) and approving
-  (agree, head moved, finding after an approval) against a faked API, as #64 does for GitLab.
+- The skill: GitHub candidates (author, label by the owner, label by someone else, draft) across several
+  repositories, GitLab candidates across projects, `run --once` with the lock held, and approving (agree, head moved,
+  finding after an approval) against a faked API, as #64 does for GitLab.
 - `watch-pr` tests: a reviewer comment without a marker is an event.
 - By hand, before merging the implementation: in the reviewer sandbox `git push` and `git commit` are denied, also
   in a `claude -p` run, and in the bot's sandbox they aren't; a token from the real App; the reviewer approving a test
@@ -208,10 +243,10 @@ Same host, first iteration:
 1. The owner creates the App and the service account and fills the Keychain (Appendix).
 2. #64 is merged.
 3. Implementation PRs: `agent-sandbox` with the reviewer kit (minor version, CHANGELOG), the skill's GitHub support and
-   approving, the image (`watch-pr` authors, the bot rule, `roles/reviewer.json`, the skill in the image if the reviewer
-   sandbox needs it there; image CHANGELOG).
-4. The owner updates `agent-sandbox`, starts `agent-sandbox --reviewer` in a repository and decides on branch
-   protection.
+   approving, the image (`watch-pr` authors, the bot rule, `roles/reviewer.json`, the skill, which `tick` runs from the
+   image; image CHANGELOG). #10 comes first.
+4. The owner updates `agent-sandbox`, runs `agent-sandbox reviewer start`, installs the App on the repositories to
+   review and decides on branch protection.
 
 ## Open questions
 
