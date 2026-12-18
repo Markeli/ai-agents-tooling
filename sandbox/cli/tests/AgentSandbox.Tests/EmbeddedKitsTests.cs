@@ -221,6 +221,43 @@ public sealed class EmbeddedKitsTests : IDisposable
 	}
 
 	[Fact]
+	public async Task Takes_a_kit_without_a_profile_as_a_plain_sbx_kit()
+	{
+		var directory = Path.Combine(_dataDirectory, "plain-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), Spec("gitlab", optional: true), TestContext.Current.CancellationToken);
+
+		var kit = await EmbeddedKits.LoadAsync("plain-kit", directory, TestContext.Current.CancellationToken);
+
+		kit.Profile.Should().BeEquivalentTo(new KitProfile([]));
+		kit.ManagedSettings.Should().BeNull();
+	}
+
+	[Fact]
+	public async Task Refuses_a_kit_without_a_profile_whose_spec_requires_a_credential()
+	{
+		var directory = Path.Combine(_dataDirectory, "plain-kit");
+		Directory.CreateDirectory(directory);
+		await File.WriteAllTextAsync(Path.Combine(directory, "spec.yaml"), Spec("gitlab", optional: false), TestContext.Current.CancellationToken);
+
+		var act = () => EmbeddedKits.LoadAsync("plain-kit", directory, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be(
+			"kit plain-kit: spec.yaml requires the credential gitlab, which agent-sandbox.yaml doesn't set up");
+	}
+
+	[Fact]
+	public async Task Refuses_a_kit_directory_without_a_spec()
+	{
+		var directory = Path.Combine(_dataDirectory, "empty-kit");
+		Directory.CreateDirectory(directory);
+
+		var act = () => EmbeddedKits.LoadAsync("empty-kit", directory, TestContext.Current.CancellationToken);
+
+		(await act.Should().ThrowAsync<LauncherException>()).Which.Message.Should().Be("kit empty-kit has no spec.yaml");
+	}
+
+	[Fact]
 	public async Task Names_the_kits_it_has_for_an_unknown_one()
 	{
 		var act = () => EmbeddedKits.LoadAsync("no-such-kit", null, TestContext.Current.CancellationToken);

@@ -8,8 +8,8 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Added
 
-- `--kit KIT` creates the sandbox from any embedded kit, and every kit has an `agent-sandbox.yaml` next to its
-  `spec.yaml` (ADR 0007): the default sandbox name and workspace, the secrets, managed settings installed in the
+- `--kit KIT` creates the sandbox from any embedded kit, and a kit can have an `agent-sandbox.yaml` next to its
+  `spec.yaml` (ADR 0007; without one it is a plain sbx kit with nothing to set up): the default sandbox name and workspace, the secrets, managed settings installed in the
   sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json` on every run and before a schedule starts) and a
   schedule. While a sandbox is created, the kit's
   secrets that aren't set up are asked for in the terminal: a Keychain item's value (not echoed), or a GitHub App

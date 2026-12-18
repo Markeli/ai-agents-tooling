@@ -300,8 +300,8 @@ each other.
 
 ## Kits, setup and schedules
 
-Every kit under `sandbox/kits/` has an `agent-sandbox.yaml` next to its `spec.yaml` (ADR 0007; sbx reads only
-`spec.yaml`): the sandbox's default name and workspace, its secrets, managed settings to install in it and a command
+A kit under `sandbox/kits/` can have an `agent-sandbox.yaml` next to its `spec.yaml` (ADR 0007; sbx reads only
+`spec.yaml`; a kit without one is a plain sbx kit with nothing to set up): the sandbox's default name and workspace, its secrets, managed settings to install in it and a command
 to run on a schedule. `agent-sandbox --kit <kit>` creates a sandbox from it; while doing so it asks in the terminal for
 the secrets that aren't set up yet — a Keychain item's value, not echoed, or a whole GitHub App: a link that registers
 it with the kit's settings, the App ID, the `.pem` (stored base64 in the Keychain, the file deleted if you agree) and

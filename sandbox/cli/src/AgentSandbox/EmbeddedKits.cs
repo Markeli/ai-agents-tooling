@@ -137,23 +137,26 @@ internal static class EmbeddedKits
 
 	/// <summary>
 	/// Reads the kit <paramref name="kit"/> and its <c>agent-sandbox.yaml</c> from <paramref name="directory"/>, or from the
-	/// tool when it is <see langword="null"/>, without writing anything.
+	/// tool when it is <see langword="null"/>, without writing anything. A kit without <c>agent-sandbox.yaml</c> is a plain
+	/// sbx kit with nothing to set up.
 	/// </summary>
-	/// <exception cref="LauncherException">The kit doesn't exist or has no valid <c>agent-sandbox.yaml</c>.</exception>
+	/// <exception cref="LauncherException">
+	/// The kit doesn't exist, its <c>agent-sandbox.yaml</c> is invalid, or it doesn't match its <c>spec.yaml</c>.
+	/// </exception>
 	public static async Task<ResolvedKit> LoadAsync(string kit, string? directory, CancellationToken cancellationToken)
 	{
-		var profile = KitProfile.Parse(
-			await ReadAsync(kit, directory, KitProfile.FileName, cancellationToken)
-				?? throw new LauncherException(
-					Names.Contains(kit) || directory is not null
-						? $"kit {kit} has no {KitProfile.FileName}"
-						: $"no kit named '{kit}'; the tool has: {string.Join(", ", Names)}"),
-			kit);
-		KitSpec.Check(
-			profile,
-			await ReadAsync(kit, directory, KitSpec.FileName, cancellationToken)
-				?? throw new LauncherException($"kit {kit} has no {KitSpec.FileName}"),
-			kit);
+		var spec = await ReadAsync(kit, directory, KitSpec.FileName, cancellationToken)
+			?? throw new LauncherException(
+				Names.Contains(kit) || directory is not null
+					? $"kit {kit} has no {KitSpec.FileName}"
+					: $"no kit named '{kit}'; the tool has: {string.Join(", ", Names)}");
+
+		// A plain sbx kit: no secrets to set up, no managed settings, no schedule. The check below still stops it when its
+		// spec.yaml requires a credential
+		var profile = await ReadAsync(kit, directory, KitProfile.FileName, cancellationToken) is { } yaml
+			? KitProfile.Parse(yaml, kit)
+			: new KitProfile([]);
+		KitSpec.Check(profile, spec, kit);
 		var settings = profile.ManagedSettings is { } file
 			? await ReadAsync(kit, directory, file, cancellationToken)
 				?? throw new LauncherException($"kit {kit} has no {file}, which its {KitProfile.FileName} names")

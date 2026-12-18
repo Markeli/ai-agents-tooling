@@ -65,4 +65,6 @@ override a kit.
 - Negative: `make validate` on the owner's Mac has to confirm sbx accepts the extra files; the secret kinds and the
   schedule are still implemented in agent-sandbox, so a new kind of secret is code; YamlDotNet is a new dependency;
   the list of sbx's built-in services is copied from its documentation and has to follow it.
-- Follow-ups: more secret kinds when a kit needs one; choosing a kit for the bot's own sandboxes is #31.
+- Follow-ups: more secret kinds when a kit needs one; choosing a kit for the bot's own sandboxes is #31; scaffolding a
+  new kit is #69. A kit without `agent-sandbox.yaml` is a plain sbx kit: nothing to set up, its `spec.yaml` still
+  checked.
