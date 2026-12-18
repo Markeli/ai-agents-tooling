@@ -6,8 +6,13 @@
   async method accepts a `CancellationToken`.
 - ASP.NET Core: minimal hosting, RESTful endpoints via `IEndpointRouteBuilder`, `[ApiController]` validation,
   `ProblemDetails`, central exception middleware, structured logging with `ILogger<T>`.
-- EF Core: migrations first, `AsNoTracking()` for reads, avoid N+1 (consider `Include`/joins), repository and
-  unit-of-work only when they pay off. Use `Curiosus.Migrations` for SQL/C# migrations where it fits.
+- EF Core: migrations first, `AsNoTracking()` for reads, avoid N+1 (consider `Include`/joins). Use
+  `Curiosus.Migrations` for SQL/C# migrations where it fits.
+- Data access without a repository layer: the `DbContext` already is the repository and unit of work, so no
+  `XRepository` classes over EF. The context derives from `CuriosusDataContext<T>`; services, controllers and
+  initializers take its factory (`ICuriosusDataContextFactory<T>`), create the context where they need it and query it
+  directly. Write logic that must not be repeated in two places (an upsert, a versioned insert) or a shared query is an
+  extension method of the context, not a class around it.
 - Security and performance: parameterised SQL only, validate input, HTTPS + HSTS, optional rate limiting; measure
   hotspots with `dotnet trace` or BenchmarkDotNet before optimising.
 - Established mechanisms over hand-written ones: Polly policies on a named `HttpClient` (`IHttpClientFactory`) for
