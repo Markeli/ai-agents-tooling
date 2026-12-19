@@ -31,8 +31,8 @@ templates.
   GraphQL names an App's user without the `[bot]` suffix that REST uses.
 - MCP server launchers (`plugins/mcp-servers/`): tests are `<server>/tests/run.sh` (stub `security` answering from
   fixture files, stub `mcp-grafana` printing its arguments; `grafana/tests` reuses keychain-env's `security` stub).
-  `agent-sandbox` embeds `keychain-env` and `grafana-mcp`, so a change to them also needs a launcher version bump and
-  CHANGELOG entry. The format of `sbx mcp inspect --json` is undocumented and unchecked (no `sbx` here): the setup
+  `agent-sandbox` embeds `keychain-env` and `grafana-mcp`, so a change to them also needs an entry under
+  `## [Unreleased]` of the launcher's CHANGELOG (a release PR sets the version). The format of `sbx mcp inspect --json` is undocumented and unchecked (no `sbx` here): the setup
   re-registers when it can't confirm the arguments; `claude mcp get`'s text was checked with Claude Code 2.1.
 - In the sandbox, shellcheck dies with `commitBuffer: invalid argument` on files with emoji unless the locale is
   UTF-8: run `LC_ALL=C.UTF-8 shellcheck -x ...`.

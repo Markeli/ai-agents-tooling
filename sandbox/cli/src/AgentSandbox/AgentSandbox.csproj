@@ -9,7 +9,16 @@
 		<ToolCommandName>agent-sandbox</ToolCommandName>
 		<PackageId>AgentSandbox</PackageId>
 		<Version>0.2.0</Version>
-		<Description>Launcher for Docker Sandboxes (sbx): creates a clone-mode sandbox for a git repository once — bot SSH agent, keychain-backed secrets and an embedded sbx kit — then attaches to the coding agent running in it as the markeli-agent bot; also sets up host MCP servers for sandboxes (mcp setup grafana).</Description>
+		<Description>Launcher for Docker Sandboxes (sbx): creates a sandbox for a git repository or a directory once — bot SSH agent, keychain-backed secrets and an embedded sbx kit — then attaches to the coding agent running in it as the markeli-agent bot; also runs a sandbox's command on a schedule and sets up host MCP servers for sandboxes.</Description>
+		<!-- nuget.org (docs/adr/0008-publish-agent-sandbox-on-nuget-org.md) -->
+		<Authors>Maxim Markelow</Authors>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<PackageProjectUrl>https://github.com/Markeli/ai-agents-tooling/tree/main/sandbox</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/Markeli/ai-agents-tooling</RepositoryUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageTags>docker;sandbox;sbx;claude-code;agent;dotnet-tool</PackageTags>
+		<PackageReadmeFile>README.md</PackageReadmeFile>
+		<PackageReleaseNotes>https://github.com/Markeli/ai-agents-tooling/blob/main/sandbox/cli/CHANGELOG.md</PackageReleaseNotes>
 		<RollForward>Major</RollForward>
 		<!-- The informational version names the directory the kits are written to: 0.1.0, not 0.1.0+<commit> -->
 		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -34,6 +43,10 @@
 			Include="../../../../plugins/mcp-servers/keychain-env/keychain-env;../../../../plugins/mcp-servers/grafana/grafana-mcp"
 			LogicalName="mcp/%(Filename)%(Extension)"
 			WithCulture="false" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Include="../../README.md" Pack="true" PackagePath="/" />
 	</ItemGroup>
 
 	<ItemGroup>
