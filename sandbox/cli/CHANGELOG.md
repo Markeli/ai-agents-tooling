@@ -8,6 +8,9 @@ first `## [x.y.z]` section must match `<Version>` in `src/AgentSandbox/AgentSand
 
 ### Added
 
+- Published on [nuget.org](https://www.nuget.org/packages/AgentSandbox) as `AgentSandbox`, under the MIT license,
+  with a package README (ADR 0008): `dotnet tool install --global AgentSandbox`. Each release gets the tag
+  `agent-sandbox.v<x.y.z>` and a GitHub release.
 - `--kit KIT` creates the sandbox from any embedded kit, and a kit can have an `agent-sandbox.yaml` next to its
   `spec.yaml` (ADR 0007; without one it is a plain sbx kit with nothing to set up): the default sandbox name and
   workspace, the secrets, managed settings installed in the sandbox (`/etc/claude-code/managed-settings.d/50-<kit>.json`

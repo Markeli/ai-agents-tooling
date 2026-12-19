@@ -2,7 +2,11 @@ name: agent-sandbox-cli
 
 # Builds, tests and packs the agent-sandbox .NET tool with its Cake script, and checks its formatting
 # (docs/adr/0003-port-agent-sandbox-to-a-dotnet-tool.md). The kits and the MCP server launchers are embedded in the
-# tool, so their changes run it too.
+# tool, so their changes run it too. On main it publishes a new version on nuget.org through NuGet Trusted Publishing
+# (docs/adr/0008-publish-agent-sandbox-on-nuget-org.md). nuget.org policy: owner = repository owner, repository = this
+# repository, workflow file = agent-sandbox-cli.yml, environment = nuget. The nuget environment deploys from main only,
+# so a workflow changed on another branch gets no token nuget.org accepts. Repository secret NUGET_USER: the nuget.org
+# profile name (not an email).
 on:
   push:
     branches: [main]
@@ -21,7 +25,8 @@ on:
 
 concurrency:
   group: agent-sandbox-cli-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main may be publishing: never cancelled halfway
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -54,3 +59,47 @@ jobs:
 
       - name: Check formatting
         run: dotnet cake --target=Format
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    environment: nuget
+    permissions:
+      contents: write # the tag and the GitHub release
+      id-token: write # OIDC token for NuGet Trusted Publishing
+    defaults:
+      run:
+        working-directory: sandbox/cli
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: sandbox/cli/global.json
+
+      - name: Restore Cake
+        run: dotnet tool restore
+
+      # A version is published once: when its tag doesn't exist and nothing waits under ## [Unreleased]
+      - name: Release state
+        id: state
+        run: dotnet cake --target=ReleaseState
+
+      # The key lives an hour, so it is requested right before the push
+      - name: NuGet login
+        if: steps.state.outputs.publish == 'true'
+        id: nuget-login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish and release
+        if: steps.state.outputs.publish == 'true'
+        run: dotnet cake --target=Publish
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}

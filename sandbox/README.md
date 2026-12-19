@@ -210,14 +210,17 @@ Claude Code is logged in with. It stays off when `CLAUDE_CODE_DISABLE_NONESSENTI
    network entries are host/port patterns only, without methods or paths. GET still lets data out through the URL,
    so this guards against writes, not exfiltration.
 
-5. The launcher `agent-sandbox`, a .NET global tool (needs the .NET 10 SDK or newer), built from this checkout:
+5. The launcher `agent-sandbox`, a .NET global tool (needs the .NET 10 SDK or newer), from
+   [nuget.org](https://www.nuget.org/packages/AgentSandbox):
 
    ```bash
-   cd sandbox/cli && dotnet tool restore && dotnet cake --target=Install
+   dotnet tool install --global AgentSandbox   # later: dotnet tool update --global AgentSandbox
    ```
 
-   It lands in `~/.dotnet/tools`; add that to `PATH` if the .NET installer hasn't. Run the same command after pulling
-   changes to `sandbox/cli` or `sandbox/kits`: the kit is embedded in the tool, so a `git pull` alone updates neither.
+   It lands in `~/.dotnet/tools`; add that to `PATH` if the .NET installer hasn't. The kits are embedded in the tool,
+   so a change to `sandbox/kits` reaches the host with the next release. To run unreleased changes, build it from this
+   checkout instead: `cd sandbox/cli && dotnet tool restore && dotnet cake --target=Install`, which replaces the
+   installed tool (`dotnet tool update` from nuget.org switches back once a newer version is released).
 
 ## Use
 
@@ -366,9 +369,21 @@ dotnet cake --target=Format    # dotnet format --verify-no-changes
 dotnet cake --target=Install   # pack and (re)install the global tool
 ```
 
-A change to the launcher, a kit or a script in `plugins/mcp-servers` (all embedded in the tool) bumps `<Version>` in
-`cli/src/AgentSandbox/AgentSandbox.csproj` (SemVer) and adds its notes as a new first section of
-[`cli/CHANGELOG.md`](cli/CHANGELOG.md); `dotnet cake` fails when the two differ.
+A change to the launcher, a kit or a script in `plugins/mcp-servers` (all embedded in the tool) adds its notes under
+`## [Unreleased]` of [`cli/CHANGELOG.md`](cli/CHANGELOG.md). To release, a PR turns that into `## [x.y.z] - yyyy-mm-dd`
+and sets `<Version>` in `cli/src/AgentSandbox/AgentSandbox.csproj` to the same version (SemVer; `dotnet cake` fails
+when the first `## [x.y.z]` section and `<Version>` differ). After the merge the `publish` job of
+`agent-sandbox-cli.yml` pushes the package to nuget.org and creates the tag `agent-sandbox.v<x.y.z>` and a GitHub
+release with the section's notes ([ADR 0008](../docs/adr/0008-publish-agent-sandbox-on-nuget-org.md)). It publishes
+only a version without a tag while `## [Unreleased]` is empty; re-running a failed publish completes it.
+
+Publishing needs a one-time setup by the owner:
+
+1. nuget.org → the account menu → Trusted Publishing → add a policy: repository owner `Markeli`, repository
+   `ai-agents-tooling`, workflow file `agent-sandbox-cli.yml`, environment `nuget`.
+2. GitHub → repository Settings → Environments → New environment `nuget`; Deployment branches: Selected branches,
+   `main`.
+3. GitHub → repository Settings → Secrets → Actions: `NUGET_USER`, the nuget.org profile name (not the email).
 The image has its own version and CHANGELOG (see Image versioning).
 
 ## Image versioning
