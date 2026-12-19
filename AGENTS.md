@@ -26,9 +26,9 @@ templates.
   and any sandbox creation run on the owner's host.
 - `watch-pr` skill (`skills/claude-code/watch-pr`): tests are `tests/run.sh` there (stub `gh`/`glab` answering from
   numbered fixture files, `--once` runs; `WATCH_PR_POLLS`/`WATCH_PR_TRACE`/`WATCH_PR_SLEEP` are test hooks).
-- `continious-code-review` skill (`skills/shared/continious-code-review`): tests are `python3 -m unittest discover -s
-  tests` there (faked `glab api`, `gh api` and model; CI: `skills.yml`). GitHub's GraphQL names an App's user without
-  the `[bot]` suffix that REST uses.
+- `continious-code-review` skill (`skills/claude-code/continious-code-review`): tests are `python3 -m unittest
+  discover -s tests` there (faked `glab api`, `gh api` and model; CI: the `lint` job of `sandbox-image.yml`). GitHub's
+  GraphQL names an App's user without the `[bot]` suffix that REST uses.
 - MCP server launchers (`plugins/mcp-servers/`): tests are `<server>/tests/run.sh` (stub `security` answering from
   fixture files, stub `mcp-grafana` printing its arguments; `grafana/tests` reuses keychain-env's `security` stub).
   `agent-sandbox` embeds `keychain-env` and `grafana-mcp`, so a change to them also needs a launcher version bump and

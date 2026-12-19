@@ -141,8 +141,9 @@ allow-listed author, a failed check, or the merge or close that ends the watch. 
 thread, and also writes to the terminal when it disagrees or doesn't understand.
 
 - The allow-list is `sandbox/image/watch-pr/authors` (in the image: `/etc/claude-code/watch-pr/authors`): the owner
-  and `markeli-agent`, for sessions in other roles such as a reviewer. Every comment the bot posts ends with a hidden
-  `<!-- watch-pr session=<id> -->`, and only another session's marker wakes it. Add a bot such as
+  and `markeli-agent`, for sessions in other roles such as a reviewer, and the reviewer bot (`markeli-reviewer[bot]`,
+  GitLab `markeli-reviewer`; spec `docs/specs/2026-12-18-reviewer-bot.md`). Every comment the bot posts ends with a
+  hidden `<!-- watch-pr session=<id> -->`, and only another session's marker wakes it. Add a bot such as
   `github.com copilot-pull-request-reviewer[bot]` the same way.
 - After a sandbox restart, resume with `/watch-pr` on the branch (or `/watch-pr <url>`): the first poll reports what
   came in meanwhile.
