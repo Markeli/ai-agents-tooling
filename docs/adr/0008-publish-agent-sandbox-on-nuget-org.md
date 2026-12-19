@@ -48,11 +48,13 @@ Chosen option: **nuget.org through Trusted Publishing**, because it alone instal
 credentials, and needs no long-lived secret. The package keeps its id `AgentSandbox`; the repository gets the MIT
 license, which the package declares.
 
-The `publish` job of `.github/workflows/agent-sandbox-cli.yml` runs on pushes to `main`. It packs the version in
-`AgentSandbox.csproj`, which `dotnet cake` already ties to the first `## [x.y.z]` section of the CHANGELOG. When the
-tag `agent-sandbox.v<version>` doesn't exist yet, it pushes the package and creates that tag and a GitHub release
-with the section's notes. A version stays unreleased under `## [Unreleased]` until a release PR adds its section, as
-for the image.
+`.github/workflows/agent-sandbox-cli.yml` publishes from `main` the version in `AgentSandbox.csproj`, which
+`dotnet cake` already ties to the first `## [x.y.z]` section of the CHANGELOG. A version is published only by the push that
+changes `<Version>`, when `## [Unreleased]` is empty and the tag `agent-sandbox.v<version>` doesn't exist yet: then
+the `publish` job, in the `nuget` environment, pushes the package the `build` job packed and creates the tag and a
+GitHub release with the section's notes. Changes wait under `## [Unreleased]` until a release PR gives them a section
+and the version, as for the image. A local build (`dotnet cake --target=Install`) installs only from its own
+artifacts, since it keeps the released version number.
 
 ## Consequences
 

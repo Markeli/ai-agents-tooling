@@ -373,9 +373,11 @@ A change to the launcher, a kit or a script in `plugins/mcp-servers` (all embedd
 `## [Unreleased]` of [`cli/CHANGELOG.md`](cli/CHANGELOG.md). To release, a PR turns that into `## [x.y.z] - yyyy-mm-dd`
 and sets `<Version>` in `cli/src/AgentSandbox/AgentSandbox.csproj` to the same version (SemVer; `dotnet cake` fails
 when the first `## [x.y.z]` section and `<Version>` differ). After the merge the `publish` job of
-`agent-sandbox-cli.yml` pushes the package to nuget.org and creates the tag `agent-sandbox.v<x.y.z>` and a GitHub
-release with the section's notes ([ADR 0008](../docs/adr/0008-publish-agent-sandbox-on-nuget-org.md)). It publishes
-only a version without a tag while `## [Unreleased]` is empty; re-running a failed publish completes it.
+`agent-sandbox-cli.yml` pushes the package the `build` job packed to nuget.org and creates the tag
+`agent-sandbox.v<x.y.z>` and a GitHub release with the section's notes
+([ADR 0008](../docs/adr/0008-publish-agent-sandbox-on-nuget-org.md)). Only the push that changes `<Version>` publishes,
+when `## [Unreleased]` is empty and the tag doesn't exist yet: a failed publish is completed by re-running that run,
+and a later push never publishes the version with more changes in it.
 
 Publishing needs a one-time setup by the owner:
 
@@ -384,6 +386,7 @@ Publishing needs a one-time setup by the owner:
 2. GitHub → repository Settings → Environments → New environment `nuget`; Deployment branches: Selected branches,
    `main`.
 3. GitHub → repository Settings → Secrets → Actions: `NUGET_USER`, the nuget.org profile name (not the email).
+
 The image has its own version and CHANGELOG (see Image versioning).
 
 ## Image versioning
@@ -509,7 +512,8 @@ When a new major is out and the previous one needs a fix:
 
 A sandbox never picks up a new image build or a kit change (network allow list, credentials, the `image:` tag)
 after it's created — both are fixed at `sbx create` time. To pick up either, remove and recreate it; for a kit
-change, reinstall the launcher first (`dotnet cake --target=Install` in `sandbox/cli`), since the kit is embedded:
+change, update the launcher first (`dotnet tool update --global AgentSandbox` once the change is released, or
+`dotnet cake --target=Install` in `sandbox/cli` before that), since the kit is embedded:
 
 ```bash
 make load                                                   # optional: build+load the image locally first

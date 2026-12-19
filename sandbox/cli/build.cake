@@ -59,25 +59,36 @@ Task("Pack")
 
 // Uninstalls first: dotnet tool update keeps an installed package of the same version, so a rebuilt version with a
 // changed kit would never reach the host. Before that the package is installed into a scratch directory, so one that
-// can't be installed doesn't cost the host its working agent-sandbox. The version is pinned so that no other source
-// can supply the package.
+// can't be installed doesn't cost the host its working agent-sandbox. The only package source is artifacts: unreleased
+// changes keep the released <Version>, which nuget.org would otherwise supply (docs/adr/0008).
 Task("Install")
 	.IsDependentOn("Pack")
 	.Does(() =>
 	{
 		var version = XmlPeek(ToolProject, "/Project/PropertyGroup/Version");
+		var config = artifacts.CombineWithFilePath("nuget.install.config");
+		System.IO.File.WriteAllText(config.FullPath, $"""
+			<?xml version="1.0" encoding="utf-8"?>
+			<configuration>
+				<packageSources>
+					<clear />
+					<add key="artifacts" value="{artifacts.FullPath}" />
+				</packageSources>
+			</configuration>
+			""");
 		var trial = artifacts.Combine("install-check");
-		Dotnet("tool", "install", PackageId, "--tool-path", trial.FullPath, "--add-source", artifacts.FullPath, "--version", version);
+		Dotnet("tool", "install", PackageId, "--tool-path", trial.FullPath, "--configfile", config.FullPath, "--version", version);
 		DeleteDirectory(trial, new DeleteDirectorySettings { Recursive = true, Force = true });
 
 		Dotnet(quiet: true, "tool", "uninstall", "--global", PackageId);
-		Dotnet("tool", "install", "--global", PackageId, "--add-source", artifacts.FullPath, "--version", version);
+		Dotnet("tool", "install", "--global", PackageId, "--configfile", config.FullPath, "--version", version);
 	});
 
-// nuget.org through Trusted Publishing (docs/adr/0008-publish-agent-sandbox-on-nuget-org.md): the publish job of
-// agent-sandbox-cli.yml runs ReleaseState on every push to main and Publish when it says so, with NUGET_API_KEY from
-// NuGet/login and GH_TOKEN. A version is released once: when its tag doesn't exist yet and nothing waits under
-// "## [Unreleased]", which otherwise holds changes the version's section doesn't describe.
+// nuget.org through Trusted Publishing (docs/adr/0008-publish-agent-sandbox-on-nuget-org.md). The release-state job of
+// agent-sandbox-cli.yml runs ReleaseState on every push to main; the publish job runs Publish with the package the
+// build job packed, NUGET_API_KEY from NuGet/login and GH_TOKEN. A version is released once, from the push that set it:
+// <Version> differs from the previous commit's, nothing waits under "## [Unreleased]" (changes the version's section
+// doesn't describe) and its tag doesn't exist yet.
 Task("ReleaseState")
 	.Does(() =>
 	{
@@ -90,16 +101,11 @@ Task("ReleaseState")
 		}
 	});
 
+// No build here: the publish job holds the release's credentials and only pushes what the build job packed
 Task("Publish")
-	.IsDependentOn("Pack")
 	.Does(() =>
 	{
-		var (version, publish) = ReleaseState();
-		if (!publish)
-		{
-			throw new CakeException($"agent-sandbox {version} isn't ready to publish: see ReleaseState");
-		}
-
+		var version = XmlPeek(ToolProject, "/Project/PropertyGroup/Version");
 		var apiKey = EnvironmentVariable("NUGET_API_KEY");
 		var commit = EnvironmentVariable("GITHUB_SHA");
 		if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrEmpty(commit))
@@ -107,17 +113,25 @@ Task("Publish")
 			throw new CakeException("NUGET_API_KEY and GITHUB_SHA are set by the publish job of agent-sandbox-cli.yml");
 		}
 
+		var package = artifacts.CombineWithFilePath($"{PackageId}.{version}.nupkg");
+		if (!FileExists(package))
+		{
+			throw new CakeException($"{package} is missing: the build job packs it");
+		}
+
+		// Before the push, which can't be taken back
+		var notes = artifacts.CombineWithFilePath("release-notes.md");
+		System.IO.File.WriteAllText(notes.FullPath, ReleaseNotes(version)
+			+ $"\n\nhttps://www.nuget.org/packages/{PackageId}/{version}\n");
+
 		// A re-run after a failed release finds the package already there and goes on to the release
-		DotNetNuGetPush(artifacts.CombineWithFilePath($"{PackageId}.{version}.nupkg").FullPath, new DotNetNuGetPushSettings
+		DotNetNuGetPush(package.FullPath, new DotNetNuGetPushSettings
 		{
 			Source = "https://api.nuget.org/v3/index.json",
 			ApiKey = apiKey,
 			SkipDuplicate = true,
 		});
 
-		var notes = artifacts.CombineWithFilePath("release-notes.md");
-		System.IO.File.WriteAllText(notes.FullPath, ReleaseNotes(version)
-			+ $"\n\nhttps://www.nuget.org/packages/{PackageId}/{version}\n");
 		// The image's releases keep "Latest": they are what the repository's release page is mostly about
 		Gh("release", "create", ReleaseTag(version), "--target", commit, "--title", $"agent-sandbox {version}",
 			"--notes-file", notes.FullPath, "--latest=false");
@@ -130,15 +144,39 @@ string ReleaseTag(string version) => $"agent-sandbox.v{version}";
 (string Version, bool Publish) ReleaseState()
 {
 	var version = XmlPeek(ToolProject, "/Project/PropertyGroup/Version");
-	var unreleased = ChangelogSection("Unreleased").Any(line => line.TrimStart().StartsWith("- "));
-	return (version, !unreleased && !Gh(quiet: true, "release", "view", ReleaseTag(version)));
+	// A failed release is completed by re-running its own run, never by a later push with more changes
+	var previous = Git("show", "HEAD^:sandbox/cli/src/AgentSandbox/AgentSandbox.csproj");
+	var previousVersion = System.Text.RegularExpressions.Regex.Match(previous, "<Version>([^<]*)</Version>").Groups[1].Value;
+	if (previousVersion == version)
+	{
+		return (version, false);
+	}
+
+	// Any line but a ### heading is an entry, so an entry in an unexpected form still blocks the release
+	var unreleased = ChangelogSection("Unreleased").Any(line => line.Trim().Length > 0 && !line.StartsWith("### "));
+	return (version, !unreleased && !TagExists(ReleaseTag(version)));
 }
 
-// The lines under "## [name]" up to the next "## " heading
-IEnumerable<string> ChangelogSection(string name) => System.IO.File.ReadLines("./CHANGELOG.md")
-	.SkipWhile(line => !line.StartsWith($"## [{name}]"))
-	.Skip(1)
-	.TakeWhile(line => !line.StartsWith("## "));
+// Only a tag that is certainly missing counts as missing: any error fails the run
+bool TagExists(string tag)
+{
+	var count = Gh("api", $"repos/{{owner}}/{{repo}}/git/matching-refs/tags/{tag}",
+		"--jq", $"map(select(.ref == \"refs/tags/{tag}\")) | length");
+	return count.Trim() != "0";
+}
+
+// The lines under "## [name]" up to the next "## " heading; the heading must exist
+IEnumerable<string> ChangelogSection(string name)
+{
+	var lines = System.IO.File.ReadLines("./CHANGELOG.md").ToList();
+	var start = lines.FindIndex(line => line.StartsWith($"## [{name}]"));
+	if (start < 0)
+	{
+		throw new CakeException($"CHANGELOG.md has no ## [{name}] section");
+	}
+
+	return lines.Skip(start + 1).TakeWhile(line => !line.StartsWith("## "));
+}
 
 string ReleaseNotes(string version)
 {
@@ -151,10 +189,12 @@ string ReleaseNotes(string version)
 	return notes;
 }
 
-void Gh(params string[] arguments) => Gh(quiet: false, arguments);
+string Git(params string[] arguments) => Run("git", arguments);
 
-// quiet: the exit code answers a question (true when 0), and the output stays out of the log
-bool Gh(bool quiet, params string[] arguments)
+string Gh(params string[] arguments) => Run("gh", arguments);
+
+// The standard output; a non-zero exit fails the run
+string Run(string tool, string[] arguments)
 {
 	var builder = new ProcessArgumentBuilder();
 	foreach (var argument in arguments)
@@ -162,14 +202,14 @@ bool Gh(bool quiet, params string[] arguments)
 		builder.AppendQuoted(argument);
 	}
 
-	var settings = new ProcessSettings { Arguments = builder, RedirectStandardOutput = quiet, RedirectStandardError = quiet };
-	var exitCode = StartProcess("gh", settings);
-	if (exitCode != 0 && !quiet)
+	var exitCode = StartProcess(tool, new ProcessSettings { Arguments = builder, RedirectStandardOutput = true },
+		out var output);
+	if (exitCode != 0)
 	{
-		throw new CakeException($"gh {string.Join(' ', arguments)} exited with {exitCode}");
+		throw new CakeException($"{tool} {string.Join(' ', arguments)} exited with {exitCode}");
 	}
 
-	return exitCode == 0;
+	return string.Join('\n', output);
 }
 
 void Dotnet(params string[] arguments) => Dotnet(quiet: false, arguments);
