@@ -1,6 +1,6 @@
 ---
 name: continious-code-review
-description: Start, inspect, or stop a local GitLab merge request reviewer that polls every 30 seconds, uses a separate Claude session to compare code with specs and ADRs, and rechecks its review threads after fixes.
+description: Start, inspect, or stop a GitLab merge request reviewer that polls every 30 seconds (or makes one pass for a schedule), uses a separate Claude session to compare code with specs and ADRs, rechecks its review threads after fixes, and can approve a clean head.
 ---
 
 # Continuous code review
@@ -17,4 +17,20 @@ Expand the installed skill directory in the command. Use the requested GitLab us
 
 Use `list` to check GitLab without running the model. Use `status` or `stop` from the same repo to inspect or stop the watcher. `stop` lets the current run finish evaluating but prevents further publication once the stop is observed.
 
-With `--publish` the script posts confirmed findings, replies to its own threads, and resolves a thread only when its fix is confirmed. It never approves or merges an MR. It continues tracking its open threads if the assignment is removed. Existing human threads are read as context. Omit `--publish` for local reports only. Run `claude auth status` and `glab auth status` if authentication fails.
+With `--publish` the script posts confirmed findings, replies to its own threads, and resolves a thread only when its fix is confirmed. It never merges an MR. It continues tracking its open threads if the assignment is removed, but then rechecks only those threads. Existing human threads are read as context. Omit `--publish` for local reports only. Run `claude auth status` and `glab auth status` if authentication fails.
+
+## Approvals
+
+`--approve` (with `--publish`) approves the head it reviewed when the review found nothing and none of its own threads is open, while it is still assigned. The approval is pinned to that commit (`sha`), and decided from the stored review without a new model call, so a thread the owner resolves by hand unblocks it on the next poll. Every poll first withdraws an approval of an older head (`unapprove`), even when the new head can't be reviewed or the bot is no longer assigned: an approved MR is visited until it is merged, also when it was closed and reopened. When the withdrawal fails while the approval still stands, the pass fails and the next one tries again. Approved MRs are checked first in every pass, before any review, and the withdrawal works without `--approve` too. An approval GitLab refuses (no right to approve in that project, or the head moved) isn't retried for the same head. Projects where the approval counts should also turn on "Remove all approvals when commits are added to the source branch" (docs/specs/2026-12-18-reviewer-bot.md, requirement 5).
+
+## On a schedule, across projects
+
+The reviewer bot runs it from its sandbox every 30 seconds (`agent-sandbox schedule`, kit `markeli-reviewer-claude`):
+
+```bash
+python3 <skill-directory>/scripts/watch.py run --once --publish --approve --all-projects --role reviewer
+```
+
+`--once` polls once, works through what is ready and exits; it exits 0 at once while another pass holds the lock, and 1 when something failed. `--all-projects` needs no checkout: it takes the MRs of every project on `--host` (default gitlab.com) that name the user, keeps its state per project, and fetches each project by its SSH URL.
+
+Tests: `python3 -m unittest discover -s tests` in this directory (a faked `glab api` and model).
