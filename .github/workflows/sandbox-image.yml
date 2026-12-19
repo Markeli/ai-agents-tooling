@@ -51,6 +51,10 @@ jobs:
       - name: Test the watch-pr skill
         run: skills/claude-code/watch-pr/tests/run.sh
 
+      - name: Test the continious-code-review skill
+        working-directory: skills/claude-code/continious-code-review
+        run: python3 -m unittest discover -s tests -v
+
       - name: shellcheck
         run: >-
           shellcheck -x .github/scripts/*.sh .github/scripts/tests/run.sh .github/scripts/tests/stubs/*

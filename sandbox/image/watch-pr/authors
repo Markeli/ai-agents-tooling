@@ -6,3 +6,6 @@ github.com Markeli
 gitlab.com markeli
 github.com markeli-agent
 gitlab.com markeli-agent
+# The reviewer bot (docs/specs/2026-12-18-reviewer-bot.md): a GitHub App and a GitLab service account
+github.com markeli-reviewer[bot]
+gitlab.com markeli-reviewer

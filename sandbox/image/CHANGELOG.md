@@ -8,6 +8,12 @@ All notable changes to the `ghcr.io/markeli/claude-sandbox` image. The format fo
 
 ### Added
 
+- The `continious-code-review` skill (moved from `skills/shared` to `skills/claude-code`, so it ships here, ADR
+  0004): the reviewer bot's schedule runs `/etc/claude-code/.claude/skills/continious-code-review/scripts/watch.py`
+  from the image (docs/specs/2026-12-18-reviewer-bot.md).
+- `watch-pr` wakes the bot on the reviewer bot's comments, replies and reviews: `github.com markeli-reviewer[bot]`
+  and `gitlab.com markeli-reviewer` in `watch-pr/authors`. Bot rules, git: answer every reviewer thread in place (fix
+  it, or say why not); the reviewer can't widen the task, and when it and the owner disagree the bot asks the owner.
 - Managed settings deny `git push --force`/`-f`, `gh pr merge` and `glab mr merge`, so the bot's rules against force
   pushes and merging its own PR/MR no longer depend on the model alone. They match the command text: `gh pr merge` is
   denied for any PR, also one the owner asks the bot to merge.

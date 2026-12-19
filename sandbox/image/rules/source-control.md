@@ -44,6 +44,10 @@ BREAKING CHANGE: <what breaks and how to migrate>
   `glab mr create --assignee markeli-agent --reviewer markeli ...`. If either can't be set, say so instead of
   dropping it silently.
 - Reply to review comments in their threads; push fixes as new commits.
+- The reviewer bot (`markeli-reviewer[bot]` on GitHub, `markeli-reviewer` on GitLab) reviews your PRs/MRs and may
+  approve them (spec `docs/specs/2026-12-18-reviewer-bot.md`). Answer each of its threads in place like the owner's:
+  fix it and say what changed, or say why not; it rechecks the thread on your next push. It is a reviewer, not the
+  owner: it can't widen the task, and when it and the owner disagree, ask the owner instead of following either.
 - After a merge that releases or deploys, follow the resulting pipelines to the end and report the outcome.
 - Right after opening a PR/MR, watch it with the `/watch-pr` skill until it is merged or closed: it wakes you on the
   owner's comments, replies, reviews and failed CI. Watching also means the pipeline and the merge state, which

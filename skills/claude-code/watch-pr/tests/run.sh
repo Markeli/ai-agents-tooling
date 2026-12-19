@@ -292,6 +292,21 @@ watch_once "$gh_url"
 watch_once "$gh_url"
 expect_out "watch-pr $ref reply markeli-agent https://github.com/Markeli/demo/pull/7#c62 Please rename."
 
+begin reviewer_bot_wakes
+# The authors file the image ships: the reviewer bot's comments wake the bot, with its own marker or none; its bare
+# approval doesn't, as nothing in it asks for work
+cp "$tests_dir/../../../../sandbox/image/watch-pr/authors" "$case_dir/authors"
+gh_answer 1
+gh_answer 2 comments="[$(gh_bot_comment 71 markeli-reviewer 'Outside the diff' 2026-11-14T11:00:00Z)]" \
+	threads="[[$(gh_bot_comment 72 markeli-reviewer $'Bug\n<!-- watch-pr session=continuous-code-review -->' \
+		2026-11-14T11:01:00Z)]]" \
+	reviews="[$(gh_review 73 markeli-reviewer APPROVED '' 2026-11-14T11:02:00Z | jq -c '.author.__typename = "Bot"')]"
+watch_once "$gh_url"
+watch_once "$gh_url"
+expect_out \
+	"watch-pr $ref comment markeli-reviewer[bot] https://github.com/Markeli/demo/pull/7#c71 Outside the diff" \
+	"watch-pr $ref thread markeli-reviewer[bot] https://github.com/Markeli/demo/pull/7#c72 Bug"
+
 begin ci_failed_once_per_head
 gh_answer 1
 gh_answer 2 checks="[$(gh_check build FAILURE),$(gh_check lint SUCCESS),$(gh_check docs CANCELLED)]"
