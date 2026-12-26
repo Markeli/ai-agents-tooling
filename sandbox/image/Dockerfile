@@ -12,32 +12,32 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # .NET SDK channels are a deliberate, manual choice; dotnet-install.sh takes the latest patch of each.
 ARG DOTNET_CHANNELS="9.0 10.0 11.0"
 # renovate: datasource=gitlab-releases depName=gitlab-org/cli
-ARG GLAB_VERSION=1.135.0
+ARG GLAB_VERSION=1.141.0
 # renovate: datasource=node-version depName=node versioning=node
 ARG NODE_MAJOR=24
 # renovate: datasource=github-releases depName=mikefarah/yq
-ARG YQ_VERSION=4.54.3
+ARG YQ_VERSION=4.55.1
 # renovate: datasource=github-releases depName=getsops/sops
 ARG SOPS_VERSION=3.13.3
 # renovate: datasource=github-releases depName=rhysd/actionlint
 ARG ACTIONLINT_VERSION=1.7.12
 # renovate: datasource=github-releases depName=hadolint/hadolint
-ARG HADOLINT_VERSION=2.15.1
+ARG HADOLINT_VERSION=2.17.0
 # renovate: datasource=github-releases depName=hashicorp/terraform
 ARG TERRAFORM_VERSION=1.17.3
 # renovate: datasource=github-releases depName=backnotprop/plannotator
-ARG PLANNOTATOR_VERSION=0.29.18
+ARG PLANNOTATOR_VERSION=0.29.56
 # renovate: datasource=nuget depName=csharp-ls
-ARG CSHARP_LS_VERSION=0.28.0
+ARG CSHARP_LS_VERSION=0.30.0
 # renovate: datasource=npm depName=typescript-language-server
 ARG TS_LS_VERSION=6.1.0
 # TypeScript 7 is the native compiler and ships no tsserver, which typescript-language-server needs
 # renovate: datasource=npm depName=typescript
 ARG TYPESCRIPT_VERSION=6.0.3
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_VERSION=1.65.2
+ARG PLAYWRIGHT_VERSION=1.66.1
 # renovate: datasource=npm depName=pnpm
-ARG PNPM_VERSION=12.26.0
+ARG PNPM_VERSION=12.31.0
 # renovate: datasource=npm depName=yarn packageName=@yarnpkg/cli-dist
 ARG YARN_VERSION=4.19.0
 # renovate: datasource=pypi depName=ansible-core
@@ -45,11 +45,11 @@ ARG ANSIBLE_CORE_VERSION=2.22.1
 # renovate: datasource=pypi depName=ansible-lint
 ARG ANSIBLE_LINT_VERSION=26.11.1
 # renovate: datasource=pypi depName=claude-agent-sdk
-ARG CLAUDE_AGENT_SDK_VERSION=0.2.189
+ARG CLAUDE_AGENT_SDK_VERSION=0.2.205
 # renovate: datasource=git-refs depName=https://github.com/mattpocock/skills branch=main
-ARG MATTPOCOCK_SKILLS_COMMIT=e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1
+ARG MATTPOCOCK_SKILLS_COMMIT=688f28b1fffc493a91d0d92f4a41ec1a8a853194
 # renovate: datasource=git-refs depName=https://github.com/anthropics/claude-plugins-official branch=main
-ARG CLAUDE_PLUGINS_OFFICIAL_COMMIT=e599fbcef8b361848e833ec5e3f5de10f450dac7
+ARG CLAUDE_PLUGINS_OFFICIAL_COMMIT=c9308d8f85c0dd11919e9c9620743e5246980241
 ARG BOT_NAME=markeli-agent
 ARG BOT_EMAIL=markelow.dev+agent@gmail.com
 
