@@ -39,7 +39,7 @@ jobs:
       contents: read
     env:
       # renovate: datasource=npm depName=renovate
-      RENOVATE_VERSION: 45.15.1
+      RENOVATE_VERSION: 45.61.2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +68,7 @@ jobs:
           args: -color
 
       - name: hadolint
-        uses: docker://hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d
+        uses: docker://hadolint/hadolint:v2.20.0@sha256:7e7f666cce0dbb21a0e4b0fea3de46ad2bb721202c45ec6653412292fce94d42
         with:
           args: /bin/hadolint sandbox/image/Dockerfile
 
